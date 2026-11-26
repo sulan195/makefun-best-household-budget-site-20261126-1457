@@ -1,42 +1,54 @@
-const MONTHS_ID = [
-  'Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun',
-  'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'
-];
+// Format helpers for Dompet Rumah: rupiah, Indonesian dates, percents,
+// HTML escaping and short display text. Pure functions, no DOM access.
 
-export function formatRp(n) {
-  const num = Number(n);
-  if (!Number.isFinite(num)) return 'Rp 0';
-  const rounded = Math.round(num);
-  const digits = String(Math.abs(rounded)).replace(/\B(?=(\d{3})+(?!\d))/g, '.');
-  return rounded < 0 ? `-Rp ${digits}` : `Rp ${digits}`;
-}
+const NAMA_BULAN = 'Jan Feb Mar Apr Mei Jun Jul Agu Sep Okt Nov Des'.split(' ');
 
-export function formatDate(iso) {
-  if (typeof iso !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(iso)) {
-    return String(iso ?? '-');
+const HTML_GANTI = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
+
+function kelompokRibuan(teksDigit) {
+  const kelompok = [];
+  let sisa = teksDigit;
+  while (sisa.length > 3) {
+    kelompok.unshift(sisa.slice(-3));
+    sisa = sisa.slice(0, -3);
   }
-  const [year, month, day] = iso.split('-').map(Number);
-  const monthLabel = MONTHS_ID[month - 1];
-  if (!monthLabel || day < 1 || day > 31) return iso;
-  return `${day} ${monthLabel} ${year}`;
+  if (sisa.length > 0) kelompok.unshift(sisa);
+  return kelompok.join('.');
 }
 
-export function formatPct(n) {
-  const num = Number(n);
-  if (!Number.isFinite(num)) return '0%';
-  return `${Math.round(num)}%`;
+export function formatRp(nilai) {
+  const angka = Number(nilai);
+  if (Number.isFinite(angka) === false) return 'Rp 0';
+  const bulat = Math.round(angka);
+  const tampilan = kelompokRibuan(String(Math.abs(bulat)));
+  if (bulat < 0) return '-Rp ' + tampilan;
+  return 'Rp ' + tampilan;
 }
 
-export function escapeHtml(value) {
-  return String(value ?? '')
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-    .replace(/'/g, '&#39;');
+export function formatDate(tanggal) {
+  if (typeof tanggal !== 'string') return String(tanggal ?? '-');
+  const cocok = tanggal.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (cocok === null) return String(tanggal ?? '-');
+  const tahun = Number(cocok[1]);
+  const bulan = Number(cocok[2]);
+  const hari = Number(cocok[3]);
+  const labelBulan = NAMA_BULAN[bulan - 1];
+  if (labelBulan === undefined || hari < 1 || hari > 31) return tanggal;
+  return hari + ' ' + labelBulan + ' ' + tahun;
 }
 
-export function truncateText(value, maxLen = 68) {
-  const text = String(value ?? '');
-  return text.length > maxLen ? `${text.slice(0, maxLen - 1)}\u2026` : text;
+export function formatPct(nilai) {
+  const angka = Number(nilai);
+  if (Number.isFinite(angka) === false) return '0%';
+  return Math.round(angka) + '%';
+}
+
+export function escapeHtml(nilai) {
+  return String(nilai ?? '').replace(/[&<>"']/g, (kar) => HTML_GANTI[kar]);
+}
+
+export function truncateText(nilai, batas = 68) {
+  const teks = String(nilai ?? '');
+  if (teks.length <= batas) return teks;
+  return teks.slice(0, batas - 1) + '…';
 }
