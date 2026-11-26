@@ -1,100 +1,121 @@
+// SVG chart builders for Dompet Rumah — pure string builders, no DOM.
+// Each function returns an SVG/HTML string the views embed as-is. The
+// strings are built from line arrays so the layout of the generated markup
+// stays exactly as the views expect (same tags, same whitespace).
+
 import { formatRp, formatPct, escapeHtml } from './format.js';
 
+const WARNA_BAR = '#1f7a4d';
+const WARNA_BAR_LEBIH = '#c0392b';
+const WARNA_TEKST = '#16324a';
+const WARNA_TRACK = '#f1eadc';
+const WARNA_SUMBU = '#dfd6c5';
+
+function barisBatang(item, geometri) {
+  const { labelX, barX, barMaxW, valX } = geometri;
+  const y = geometri.topPad + item.posisi * geometri.rowH;
+  const nilai = Math.max(0, Number(item.value) || 0);
+  const batas = Math.max(0, Number(item.budget) || 0);
+  const lebih = Boolean(item.over || (batas > 0 && nilai > batas));
+  const lebarIsi = Math.max(nilai > 0 ? 4 : 0, Math.round((nilai / geometri.maxVal) * barMaxW));
+  const posisiBatas = batas > 0 ? barX + Math.round((batas / geometri.maxVal) * barMaxW) : 0;
+  const warnaIsi = lebih ? WARNA_BAR_LEBIH : WARNA_BAR;
+  const warnaTeks = lebih ? WARNA_BAR_LEBIH : WARNA_TEKST;
+  const nama = escapeHtml(item.label || '');
+  const tampil = escapeHtml(formatRp(nilai));
+  const penanda = batas > 0
+    ? `<line x1="${posisiBatas}" y1="${y + 3}" x2="${posisiBatas}" y2="${y + 25}" stroke="${WARNA_TEKST}" stroke-width="2" stroke-dasharray="3,2" />`
+    : '';
+  return [
+    '<g>',
+    `      <text x="${labelX}" y="${y + 19}" fill="${warnaTeks}" font-size="13" font-weight="700">${nama}</text>`,
+    `      <rect x="${barX}" y="${y + 6}" width="${barMaxW}" height="16" rx="6" fill="${WARNA_TRACK}" />`,
+    `      <rect x="${barX}" y="${y + 6}" width="${lebarIsi}" height="16" rx="6" fill="${warnaIsi}" />`,
+    '      ' + penanda,
+    `      <text x="${valX}" y="${y + 19}" text-anchor="end" fill="${warnaTeks}" font-size="13" font-weight="700">${tampil}</text>`,
+    '    </g>',
+  ].join('\n');
+}
+
 export function barChart(items, options = {}) {
-  const list = Array.isArray(items) ? items : [];
-  const title = escapeHtml(options.title || 'Grafik pengeluaran per kategori');
-  if (list.length === 0) {
-    return `<svg class="chart-svg" viewBox="0 0 600 80" role="img" aria-label="${title}"><title>${title}</title><text x="20" y="45" fill="#516577" font-size="14">Belum ada data kategori.</text></svg>`;
+  const daftar = Array.isArray(items) ? items : [];
+  const judul = escapeHtml(options.title || 'Grafik pengeluaran per kategori');
+  if (daftar.length === 0) {
+    return `<svg class="chart-svg" viewBox="0 0 600 80" role="img" aria-label="${judul}"><title>${judul}</title><text x="20" y="45" fill="#516577" font-size="14">Belum ada data kategori.</text></svg>`;
   }
+  const geometri = {
+    maxVal: Math.max(1, ...daftar.map((d) => Math.max(Number(d.value) || 0, Number(d.budget) || 0))),
+    rowH: 38,
+    topPad: 14,
+    labelX: 8,
+    barX: 162,
+    barMaxW: 285,
+    valX: 592,
+  };
+  geometri.tinggi = geometri.topPad + daftar.length * geometri.rowH + 10;
+  const baris = daftar
+    .map((d, i) => barisBatang({ ...d, posisi: i }, geometri))
+    .join('');
+  return [
+    `<svg class="chart-svg" viewBox="0 0 600 ${geometri.tinggi}" role="img" aria-label="${judul}">`,
+    `    <title>${judul}</title>`,
+    '    <desc>Diagram batang pengeluaran per kategori dibandingkan batas anggaran.</desc>',
+    '    ' + baris,
+    '  </svg>',
+  ].join('\n');
+}
 
-  const maxVal = Math.max(1, ...list.map((d) => Math.max(Number(d.value) || 0, Number(d.budget) || 0)));
-  const rowH = 38;
-  const topPad = 14;
-  const height = topPad + list.length * rowH + 10;
-  const labelX = 8;
-  const barX = 162;
-  const barMaxW = 285;
-  const valX = 592;
-
-  const rows = list.map((item, idx) => {
-    const y = topPad + idx * rowH;
-    const val = Math.max(0, Number(item.value) || 0);
-    const budget = Math.max(0, Number(item.budget) || 0);
-    const isOver = Boolean(item.over || (budget > 0 && val > budget));
-    const fillW = Math.max(val > 0 ? 4 : 0, Math.round((val / maxVal) * barMaxW));
-    const budgetX = budget > 0 ? barX + Math.round((budget / maxVal) * barMaxW) : 0;
-    const fillColor = isOver ? '#c0392b' : '#1f7a4d';
-    const textColor = isOver ? '#c0392b' : '#16324a';
-    const name = escapeHtml(item.label || '');
-    const formatted = escapeHtml(formatRp(val));
-
-    const marker = budget > 0
-      ? `<line x1="${budgetX}" y1="${y + 3}" x2="${budgetX}" y2="${y + 25}" stroke="#16324a" stroke-width="2" stroke-dasharray="3,2" />`
-      : '';
-
-    return `<g>
-      <text x="${labelX}" y="${y + 19}" fill="${textColor}" font-size="13" font-weight="700">${name}</text>
-      <rect x="${barX}" y="${y + 6}" width="${barMaxW}" height="16" rx="6" fill="#f1eadc" />
-      <rect x="${barX}" y="${y + 6}" width="${fillW}" height="16" rx="6" fill="${fillColor}" />
-      ${marker}
-      <text x="${valX}" y="${y + 19}" text-anchor="end" fill="${textColor}" font-size="13" font-weight="700">${formatted}</text>
-    </g>`;
-  }).join('');
-
-  return `<svg class="chart-svg" viewBox="0 0 600 ${height}" role="img" aria-label="${title}">
-    <title>${title}</title>
-    <desc>Diagram batang pengeluaran per kategori dibandingkan batas anggaran.</desc>
-    ${rows}
-  </svg>`;
+function kelompokBulan(m, posisi, geometri) {
+  const { chartBottom, maxBarH } = geometri;
+  const xAwal = 75 + posisi * 170;
+  const tinggiMasuk = Math.round(((Number(m.income) || 0) / geometri.maxVal) * maxBarH);
+  const tinggiKeluar = Math.round(((Number(m.spent) || 0) / geometri.maxVal) * maxBarH);
+  const yMasuk = chartBottom - tinggiMasuk;
+  const yKeluar = chartBottom - tinggiKeluar;
+  const label = escapeHtml(m.month || '');
+  const labelMasuk = escapeHtml(`${(Number(m.income) / 1000000).toFixed(1).replace('.', ',')} jt`);
+  const labelKeluar = escapeHtml(`${(Number(m.spent) / 1000000).toFixed(2).replace(/0$/, '').replace('.', ',')} jt`);
+  return [
+    '<g>',
+    `      <rect x="${xAwal}" y="${yMasuk}" width="46" height="${tinggiMasuk}" rx="5" fill="${WARNA_BAR}" />`,
+    `      <text x="${xAwal + 23}" y="${yMasuk - 7}" text-anchor="middle" fill="${WARNA_BAR}" font-size="12" font-weight="700">${labelMasuk}</text>`,
+    `      <rect x="${xAwal + 54}" y="${yKeluar}" width="46" height="${tinggiKeluar}" rx="5" fill="${WARNA_TEKST}" />`,
+    `      <text x="${xAwal + 77}" y="${yKeluar - 7}" text-anchor="middle" fill="${WARNA_TEKST}" font-size="12" font-weight="700">${labelKeluar}</text>`,
+    `      <text x="${xAwal + 50}" y="238" text-anchor="middle" fill="${WARNA_TEKST}" font-size="13" font-weight="800">${label}</text>`,
+    '    </g>',
+  ].join('\n');
 }
 
 export function comparisonBarChart(months) {
-  const list = Array.isArray(months) ? months : [];
-  const title = 'Perbandingan pemasukan dan pengeluaran September hingga November 2026';
-  const maxVal = Math.max(1, ...list.flatMap((m) => [Number(m.income) || 0, Number(m.spent) || 0]));
-  const chartTop = 44;
-  const chartBottom = 215;
-  const maxBarH = chartBottom - chartTop;
-
-  const groups = list.map((m, idx) => {
-    const baseX = 75 + idx * 170;
-    const incH = Math.round(((Number(m.income) || 0) / maxVal) * maxBarH);
-    const spnH = Math.round(((Number(m.spent) || 0) / maxVal) * maxBarH);
-    const incY = chartBottom - incH;
-    const spnY = chartBottom - spnH;
-    const label = escapeHtml(m.month || '');
-    const incLabel = escapeHtml(`${(Number(m.income) / 1000000).toFixed(1).replace('.', ',')} jt`);
-    const spnLabel = escapeHtml(`${(Number(m.spent) / 1000000).toFixed(2).replace(/0$/, '').replace('.', ',')} jt`);
-
-    return `<g>
-      <rect x="${baseX}" y="${incY}" width="46" height="${incH}" rx="5" fill="#1f7a4d" />
-      <text x="${baseX + 23}" y="${incY - 7}" text-anchor="middle" fill="#1f7a4d" font-size="12" font-weight="700">${incLabel}</text>
-      <rect x="${baseX + 54}" y="${spnY}" width="46" height="${spnH}" rx="5" fill="#16324a" />
-      <text x="${baseX + 77}" y="${spnY - 7}" text-anchor="middle" fill="#16324a" font-size="12" font-weight="700">${spnLabel}</text>
-      <text x="${baseX + 50}" y="238" text-anchor="middle" fill="#16324a" font-size="13" font-weight="800">${label}</text>
-    </g>`;
-  }).join('');
-
-  return `<svg class="chart-svg" viewBox="0 0 560 255" role="img" aria-label="${title}">
-    <title>${title}</title>
-    <rect x="20" y="10" width="14" height="14" rx="3" fill="#1f7a4d" />
-    <text x="40" y="21" fill="#16324a" font-size="12" font-weight="700">Pemasukan</text>
-    <rect x="130" y="10" width="14" height="14" rx="3" fill="#16324a" />
-    <text x="150" y="21" fill="#16324a" font-size="12" font-weight="700">Pengeluaran</text>
-    <line x1="35" y1="${chartBottom}" x2="535" y2="${chartBottom}" stroke="#dfd6c5" stroke-width="2" />
-    ${groups}
-  </svg>`;
+  const daftar = Array.isArray(months) ? months : [];
+  const judul = 'Perbandingan pemasukan dan pengeluaran September hingga November 2026';
+  const geometri = {
+    maxVal: Math.max(1, ...daftar.flatMap((m) => [Number(m.income) || 0, Number(m.spent) || 0])),
+    chartTop: 44,
+    chartBottom: 215,
+  };
+  geometri.maxBarH = geometri.chartBottom - geometri.chartTop;
+  const kelompok = daftar.map((m, i) => kelompokBulan(m, i, geometri)).join('');
+  return [
+    `<svg class="chart-svg" viewBox="0 0 560 255" role="img" aria-label="${judul}">`,
+    `    <title>${judul}</title>`,
+    `    <rect x="20" y="10" width="14" height="14" rx="3" fill="${WARNA_BAR}" />`,
+    `    <text x="40" y="21" fill="${WARNA_TEKST}" font-size="12" font-weight="700">Pemasukan</text>`,
+    `    <rect x="130" y="10" width="14" height="14" rx="3" fill="${WARNA_TEKST}" />`,
+    `    <text x="150" y="21" fill="${WARNA_TEKST}" font-size="12" font-weight="700">Pengeluaran</text>`,
+    `    <line x1="35" y1="${geometri.chartBottom}" x2="535" y2="${geometri.chartBottom}" stroke="${WARNA_SUMBU}" stroke-width="2" />`,
+    '    ' + kelompok,
+    '  </svg>',
+  ].join('\n');
 }
 
 export function progressBar(used, limit, label) {
-  const safeUsed = Math.max(0, Number(used) || 0);
-  const safeLimit = Math.max(1, Number(limit) || 1);
-  const rawPct = (safeUsed / safeLimit) * 100;
-  const clamped = Math.min(100, Math.max(0, rawPct));
-  const isOver = safeUsed > safeLimit;
-  const safeLabel = escapeHtml(`${label}: ${formatPct(rawPct)}`);
-
-  return `<div class="progress-track" role="progressbar" aria-label="${safeLabel}" aria-valuenow="${Math.round(rawPct)}" aria-valuemin="0" aria-valuemax="100">
-    <div class="progress-fill${isOver ? ' is-over' : ''}" style="width: ${clamped.toFixed(1)}%"></div>
-  </div>`;
+  const terpakai = Math.max(0, Number(used) || 0);
+  const plafon = Math.max(1, Number(limit) || 1);
+  const persenMentah = (terpakai / plafon) * 100;
+  const persenTampil = Math.min(100, Math.max(0, persenMentah));
+  const melampaui = terpakai > plafon;
+  const labelAman = escapeHtml(`${label}: ${formatPct(persenMentah)}`);
+  const kelasIsi = melampaui ? 'progress-fill is-over' : 'progress-fill';
+  return `<div class="progress-track" role="progressbar" aria-label="${labelAman}" aria-valuenow="${Math.round(persenMentah)}" aria-valuemin="0" aria-valuemax="100">\n    <div class="${kelasIsi}" style="width: ${persenTampil.toFixed(1)}%"></div>\n  </div>`;
 }

@@ -1,3 +1,8 @@
+// App shell for Dompet Rumah: routing (hash-based), event delegation and
+// the localStorage banner. The views are pure renderers; this module is
+// the only place that touches the DOM. All state mutations go through
+// the store; after every mutation the current route is re-rendered.
+
 import { DATA } from './data.js';
 import {
   loadState,
@@ -6,7 +11,7 @@ import {
   addTransaction,
   deleteTransaction,
   markBillPaid,
-  addGoalDeposit
+  addGoalDeposit,
 } from './store.js';
 import {
   renderDashboard,
@@ -14,18 +19,22 @@ import {
   renderTransactions,
   renderBills,
   renderReport,
-  renderGoals
+  renderGoals,
 } from './views.js';
 
-const ROUTES = {
-  '#/': renderDashboard,
-  '#/anggaran': renderBudget,
-  '#/transaksi': renderTransactions,
-  '#/tagihan': renderBills,
-  '#/laporan': renderReport,
-  '#/tujuan': renderGoals
-};
+// [hash, renderer] — the order matches the nav in app/index.html.
+const DAFTAR_RUTE = [
+  ['#/', renderDashboard],
+  ['#/anggaran', renderBudget],
+  ['#/transaksi', renderTransactions],
+  ['#/tagihan', renderBills],
+  ['#/laporan', renderReport],
+  ['#/tujuan', renderGoals],
+];
+const PETA_RUTE = new Map(DAFTAR_RUTE);
 
+// UI state that lives outside the store: the transaction form draft, the
+// active filters and the one-line feedback shown after an action.
 const ui = {
   txFilterType: 'all',
   txFilterCategory: 'all',
@@ -33,124 +42,143 @@ const ui = {
   txFeedback: null,
   billFeedback: '',
   goalDraft: null,
-  goalFeedback: null
+  goalFeedback: null,
 };
 
-let savingLock = false;
+let sedangMenyimpan = false;
 
-function syncBanner() {
+function perbaruiBanner() {
   const banner = document.getElementById('storage-banner');
-  if (!banner) return;
-  const warning = getStorageWarning();
-  banner.textContent = warning;
-  banner.hidden = !warning;
+  if (banner === null) return;
+  const peringatan = getStorageWarning();
+  banner.textContent = peringatan;
+  banner.hidden = peringatan === '';
 }
 
-function currentRoute() {
-  const raw = window.location.hash || '#/';
-  if (!Object.prototype.hasOwnProperty.call(ROUTES, raw)) {
+function ruteAktif() {
+  const mentah = window.location.hash || '#/';
+  if (PETA_RUTE.has(mentah) === false) {
     window.location.replace('#/');
     return '#/';
   }
-  return raw;
+  return mentah;
 }
 
-function renderApp() {
-  const route = currentRoute();
-  const mount = document.getElementById('app');
-  if (!mount) return;
-  mount.innerHTML = ROUTES[route](getState(), ui);
-
-  for (const link of document.querySelectorAll('.nav-link')) {
-    const active = link.getAttribute('data-route') === route;
-    link.classList.toggle('is-active', active);
-    if (active) link.setAttribute('aria-current', 'page');
-    else link.removeAttribute('aria-current');
+function gambarUlang() {
+  const rute = ruteAktif();
+  const wadah = document.getElementById('app');
+  if (wadah === null) return;
+  wadah.innerHTML = PETA_RUTE.get(rute)(getState(), ui);
+  for (const tautan of document.querySelectorAll('.nav-link')) {
+    const aktif = tautan.getAttribute('data-route') === rute;
+    tautan.classList.toggle('is-active', aktif);
+    if (aktif) tautan.setAttribute('aria-current', 'page');
+    else tautan.removeAttribute('aria-current');
   }
-  syncBanner();
+  perbaruiBanner();
 }
 
-function handleAppSubmit(event) {
+function bacaFormulir(form) {
+  const data = new FormData(form);
+  const ambil = (nama) => String(data.get(nama) || '');
+  return { ambil, data };
+}
+
+function tanganiKirim(event) {
   const form = event.target;
-  if (!(form instanceof HTMLFormElement) || savingLock) return;
+  if (form instanceof HTMLFormElement === false) return;
+  if (sedangMenyimpan) return;
   event.preventDefault();
-  savingLock = true;
-  const btn = form.querySelector('[data-submit-btn]');
-  if (btn) btn.disabled = true;
+  sedangMenyimpan = true;
+  const tombol = form.querySelector('[data-submit-btn]');
+  if (tombol !== null) tombol.disabled = true;
 
   try {
-    const fd = new FormData(form);
     if (form.id === 'tx-form') {
-      const payload = {
-        date: String(fd.get('date') || ''),
-        description: String(fd.get('description') || ''),
-        category: String(fd.get('category') || ''),
-        amount: String(fd.get('amount') || ''),
-        type: String(fd.get('type') || '')
+      const { ambil } = bacaFormulir(form);
+      const kiriman = {
+        date: ambil('date'),
+        description: ambil('description'),
+        category: ambil('category'),
+        amount: ambil('amount'),
+        type: ambil('type'),
       };
-      const res = addTransaction(payload);
-      ui.txDraft = res.ok
+      const hasil = addTransaction(kiriman);
+      ui.txDraft = hasil.ok
         ? { date: DATA.month.referenceDate, description: '', category: 'Belanja Harian', amount: '', type: 'expense' }
-        : payload;
-      ui.txFeedback = { isError: !res.ok, text: res.ok ? 'Transaksi berhasil disimpan.' : res.error };
+        : kiriman;
+      ui.txFeedback = {
+        isError: hasil.ok === false,
+        text: hasil.ok ? 'Transaksi berhasil disimpan.' : hasil.error,
+      };
     } else if (form.id === 'goal-form') {
-      const goalId = String(fd.get('goalId') || '');
-      const amount = String(fd.get('amount') || '');
-      const res = addGoalDeposit(goalId, amount);
-      ui.goalDraft = res.ok ? { goalId, amount: '' } : { goalId, amount };
-      ui.goalFeedback = { isError: !res.ok, text: res.ok ? 'Setoran berhasil ditambahkan ke tujuan.' : res.error };
+      const { ambil } = bacaFormulir(form);
+      const idTujuan = ambil('goalId');
+      const jumlah = ambil('amount');
+      const hasil = addGoalDeposit(idTujuan, jumlah);
+      ui.goalDraft = hasil.ok ? { goalId: idTujuan, amount: '' } : { goalId: idTujuan, amount: jumlah };
+      ui.goalFeedback = {
+        isError: hasil.ok === false,
+        text: hasil.ok ? 'Setoran berhasil ditambahkan ke tujuan.' : hasil.error,
+      };
     }
-    renderApp();
+    gambarUlang();
   } finally {
-    savingLock = false;
+    sedangMenyimpan = false;
   }
 }
 
-function handleAppClick(event) {
+function tanganiKlik(event) {
   const target = event.target instanceof Element ? event.target.closest('button') : null;
-  if (!target) return;
+  if (target === null) return;
 
   if (target.hasAttribute('data-filter-type')) {
     ui.txFilterType = target.getAttribute('data-filter-type') || 'all';
     ui.txFeedback = null;
-    renderApp();
-  } else if (target.hasAttribute('data-delete-tx')) {
+    gambarUlang();
+    return;
+  }
+  if (target.hasAttribute('data-delete-tx')) {
     deleteTransaction(target.getAttribute('data-delete-tx') || '');
     ui.txFeedback = { isError: false, text: 'Transaksi telah dihapus.' };
-    renderApp();
-  } else if (target.hasAttribute('data-pay-bill')) {
-    const res = markBillPaid(target.getAttribute('data-pay-bill') || '');
-    if (res.ok) ui.billFeedback = 'Status tagihan tercatat lunas.';
-    renderApp();
+    gambarUlang();
+    return;
+  }
+  if (target.hasAttribute('data-pay-bill')) {
+    const hasil = markBillPaid(target.getAttribute('data-pay-bill') || '');
+    if (hasil.ok) ui.billFeedback = 'Status tagihan tercatat lunas.';
+    gambarUlang();
   }
 }
 
-function handleAppChange(event) {
-  const el = event.target;
-  if (!(el instanceof HTMLSelectElement)) return;
-  if (el.hasAttribute('data-filter-category')) {
-    ui.txFilterCategory = el.value;
+function tanganiUbah(event) {
+  const elemen = event.target;
+  if (elemen instanceof HTMLSelectElement === false) return;
+  if (elemen.hasAttribute('data-filter-category')) {
+    ui.txFilterCategory = elemen.value;
     ui.txFeedback = null;
-    renderApp();
-  } else if (el.id === 'tx-type' && el.value === 'income') {
-    const catSelect = document.getElementById('tx-category');
-    if (catSelect instanceof HTMLSelectElement && catSelect.value === 'Belanja Harian') {
-      catSelect.value = 'Pemasukan';
-    }
+    gambarUlang();
+    return;
+  }
+  if (elemen.id === 'tx-type' && elemen.value === 'income') {
+    const pilihKategori = document.getElementById('tx-category');
+    const masihBelanja = pilihKategori instanceof HTMLSelectElement
+      && pilihKategori.value === 'Belanja Harian';
+    if (masihBelanja) pilihKategori.value = 'Pemasukan';
   }
 }
 
 loadState();
-const appEl = document.getElementById('app');
-if (appEl) {
-  appEl.addEventListener('submit', handleAppSubmit);
-  appEl.addEventListener('click', handleAppClick);
-  appEl.addEventListener('change', handleAppChange);
+const wadahApp = document.getElementById('app');
+if (wadahApp !== null) {
+  wadahApp.addEventListener('submit', tanganiKirim);
+  wadahApp.addEventListener('click', tanganiKlik);
+  wadahApp.addEventListener('change', tanganiUbah);
 }
 window.addEventListener('hashchange', () => {
   ui.txFeedback = null;
   ui.billFeedback = '';
   ui.goalFeedback = null;
-  renderApp();
+  gambarUlang();
 });
-renderApp();
+gambarUlang();
