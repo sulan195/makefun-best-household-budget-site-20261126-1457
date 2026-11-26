@@ -1,118 +1,133 @@
+// View renderers for Dompet Rumah — pure functions from (state, ui) to
+// HTML strings. Nothing here touches the DOM or the store; the app shell
+// (app/main.js) mounts the returned markup and wires the events. All
+// figures come from computeMetrics so every page agrees on the same
+// totals; the same renderers are exercised by tests/smoke.mjs.
+
 import { DATA } from './data.js';
 import { formatRp, formatDate, formatPct, escapeHtml, truncateText } from './format.js';
 import { barChart, comparisonBarChart, progressBar } from './charts.js';
 import { VALID_CATEGORIES, getMaxAllowedDate } from './store.js';
 
-function isoToDays(iso) {
-  const [y, m, d] = iso.split('-').map(Number);
-  return Math.floor(Date.UTC(y, m - 1, d) / 86400000);
+function hariSejakEpoch(iso) {
+  const [tahun, bulan, hari] = iso.split('-').map(Number);
+  return Math.floor(Date.UTC(tahun, bulan - 1, hari) / 86400000);
 }
 
 export function computeMetrics(state) {
-  let totalIncome = 0;
-  let totalSpent = 0;
-  const spentByCategory = {};
-  for (const cat of DATA.categories) {
-    spentByCategory[cat.name] = 0;
-  }
+  let pemasukan = 0;
+  let belanja = 0;
+  const perKategori = {};
+  for (const kat of DATA.categories) perKategori[kat.name] = 0;
 
   for (const tx of state.transactions) {
     if (tx.type === 'income') {
-      totalIncome += tx.amount;
-    } else if (tx.type === 'expense') {
-      totalSpent += tx.amount;
-      spentByCategory[tx.category] = (spentByCategory[tx.category] || 0) + tx.amount;
+      pemasukan += tx.amount;
+      continue;
     }
+    if (tx.type !== 'expense') continue;
+    belanja += tx.amount;
+    perKategori[tx.category] = (perKategori[tx.category] || 0) + tx.amount;
   }
 
-  const remaining = totalIncome - totalSpent;
-  const tabunganSpent = spentByCategory['Tabungan'] || 0;
-  const savingsRate = totalIncome > 0 ? (tabunganSpent / totalIncome) * 100 : 0;
+  const sisa = pemasukan - belanja;
+  const setorTabungan = perKategori['Tabungan'] || 0;
+  const lajuTabungan = pemasukan > 0 ? (setorTabungan / pemasukan) * 100 : 0;
 
-  const categories = DATA.categories.map((c) => {
-    const spent = spentByCategory[c.name] || 0;
-    const diff = c.budget - spent;
-    const pct = c.budget > 0 ? (spent / c.budget) * 100 : 0;
-    return { ...c, spent, diff, pct, over: spent > c.budget };
+  const kategori = DATA.categories.map((kat) => {
+    const terpakai = perKategori[kat.name] || 0;
+    const selisih = kat.budget - terpakai;
+    const persen = kat.budget > 0 ? (terpakai / kat.budget) * 100 : 0;
+    return { ...kat, spent: terpakai, diff: selisih, pct: persen, over: terpakai > kat.budget };
   });
 
-  const totalBudget = DATA.categories.reduce((acc, c) => acc + c.budget, 0);
-  const budgetRemaining = totalBudget - totalSpent;
+  const totalAnggaran = DATA.categories.reduce((jumlah, kat) => jumlah + kat.budget, 0);
+  const sisaAnggaran = totalAnggaran - belanja;
 
-  const refDays = isoToDays(DATA.month.referenceDate);
-  const dueSoonBills = state.bills
-    .filter((b) => !b.paid)
-    .map((b) => ({ ...b, daysLeft: isoToDays(b.dueDate) - refDays }))
-    .filter((b) => b.daysLeft >= -7 && b.daysLeft <= 7)
+  const hariAcuan = hariSejakEpoch(DATA.month.referenceDate);
+  const tagihanSegera = state.bills
+    .filter((tagihan) => tagihan.paid === false)
+    .map((tagihan) => ({ ...tagihan, daysLeft: hariSejakEpoch(tagihan.dueDate) - hariAcuan }))
+    .filter((tagihan) => tagihan.daysLeft >= -7 && tagihan.daysLeft <= 7)
     .sort((a, b) => a.dueDate.localeCompare(b.dueDate));
 
   return {
-    totalIncome,
-    totalSpent,
-    remaining,
-    tabunganSpent,
-    savingsRate,
-    totalBudget,
-    budgetRemaining,
-    categories,
-    spentByCategory,
-    dueSoonBills
+    totalIncome: pemasukan,
+    totalSpent: belanja,
+    remaining: sisa,
+    tabunganSpent: setorTabungan,
+    savingsRate: lajuTabungan,
+    totalBudget: totalAnggaran,
+    budgetRemaining: sisaAnggaran,
+    categories: kategori,
+    spentByCategory: perKategori,
+    dueSoonBills: tagihanSegera,
   };
 }
 
-export function renderDashboard(state) {
-  const m = computeMetrics(state);
-  const topThree = [...m.categories].sort((a, b) => b.spent - a.spent).slice(0, 3);
-  const overCats = m.categories.filter((c) => c.over);
-
-  const chartItems = m.categories.map((c) => ({
-    label: c.name,
-    value: c.spent,
-    budget: c.budget,
-    over: c.over
-  }));
-
-  const topHtml = topThree.map((c, idx) => {
-    const share = m.totalSpent > 0 ? (c.spent / m.totalSpent) * 100 : 0;
-    return `<li class="rank-item">
-      <span class="rank-num">${idx + 1}</span>
+function itemPeringkat(kat, peringkat, totalBelanja) {
+  const pangsa = totalBelanja > 0 ? (kat.spent / totalBelanja) * 100 : 0;
+  return `<li class="rank-item">
+      <span class="rank-num">${peringkat + 1}</span>
       <div class="rank-main">
-        <span class="rank-name">${escapeHtml(c.name)}</span>
-        <span class="rank-sub">${formatPct(share)} dari total pengeluaran</span>
+        <span class="rank-name">${escapeHtml(kat.name)}</span>
+        <span class="rank-sub">${formatPct(pangsa)} dari total pengeluaran</span>
       </div>
-      <span class="rank-amount">${formatRp(c.spent)}</span>
+      <span class="rank-amount">${formatRp(kat.spent)}</span>
     </li>`;
-  }).join('');
+}
 
-  const dueHtml = m.dueSoonBills.length === 0
-    ? '<div class="empty-state">Semua tagihan dalam 7 hari ke depan sudah lunas.</div>'
-    : `<ul class="bill-due-list">${m.dueSoonBills.map((b) => {
-      const timing = b.daysLeft < 0
-        ? `Lewat ${Math.abs(b.daysLeft)} hari — segera lunasi`
-        : b.daysLeft === 0
-          ? 'Jatuh tempo hari ini'
-          : `${b.daysLeft} hari lagi`;
-      return `<li class="bill-due-item">
+function itemTagihanJatuhTempo(tagihan) {
+  const kapan = tagihan.daysLeft < 0
+    ? `Lewat ${Math.abs(tagihan.daysLeft)} hari — segera lunasi`
+    : tagihan.daysLeft === 0
+      ? 'Jatuh tempo hari ini'
+      : `${tagihan.daysLeft} hari lagi`;
+  return `<li class="bill-due-item">
         <div>
-          <strong>${escapeHtml(b.name)}</strong>
-          <div class="rank-sub">Jatuh tempo ${formatDate(b.dueDate)} (${timing})</div>
+          <strong>${escapeHtml(tagihan.name)}</strong>
+          <div class="rank-sub">Jatuh tempo ${formatDate(tagihan.dueDate)} (${kapan})</div>
         </div>
         <div style="text-align:right">
-          <div class="rank-amount text-danger">${formatRp(b.amount)}</div>
+          <div class="rank-amount text-danger">${formatRp(tagihan.amount)}</div>
           <a href="#/tagihan" class="rank-sub">Kelola tagihan</a>
         </div>
       </li>`;
-    }).join('')}</ul>`;
+}
 
-  const tipHtml = overCats.length > 0
-    ? `<section class="tip-box tip-alert">
-        <div class="tip-heading text-danger">Saran Hemat Bulan Ini: Kendalikan Pos ${escapeHtml(overCats[0].name)}</div>
-        <p style="margin:0">Pos <strong>${escapeHtml(overCats[0].name)}</strong> telah melampaui anggaran dengan selisih <strong>LEBIH ${formatRp(Math.abs(overCats[0].diff))}</strong>. Jadwalkan aktivitas keluarga di taman kota gratis akhir pekan ini dan batasi makan di luar agar sisa kas tetap aman untuk tagihan jatuh tempo.</p>
-      </section>`
-    : `<section class="tip-box">
-        <div class="tip-heading text-green">Saran Hemat Bulan Ini: Pertahankan Disiplin Belanja</div>
-        <p style="margin:0">Seluruh pos anggaran terkendali di bawah batas. Sisihkan sebagian sisa kas ${formatRp(m.remaining)} ke Tujuan Dana Darurat sebelum akhir bulan.</p>
+function kotakSaran(kategoriLebih, sisa) {
+  if (kategoriLebih.length > 0) {
+    const kat = kategoriLebih[0];
+    return `<section class="tip-box tip-alert">
+        <div class="tip-heading text-danger">Saran Hemat Bulan Ini: Kendalikan Pos ${escapeHtml(kat.name)}</div>
+        <p style="margin:0">Pos <strong>${escapeHtml(kat.name)}</strong> telah melampaui anggaran dengan selisih <strong>LEBIH ${formatRp(Math.abs(kat.diff))}</strong>. Jadwalkan aktivitas keluarga di taman kota gratis akhir pekan ini dan batasi makan di luar agar sisa kas tetap aman untuk tagihan jatuh tempo.</p>
       </section>`;
+  }
+  return `<section class="tip-box">
+        <div class="tip-heading text-green">Saran Hemat Bulan Ini: Pertahankan Disiplin Belanja</div>
+        <p style="margin:0">Seluruh pos anggaran terkendali di bawah batas. Sisihkan sebagian sisa kas ${formatRp(sisa)} ke Tujuan Dana Darurat sebelum akhir bulan.</p>
+      </section>`;
+}
+
+export function renderDashboard(state) {
+  const ringkas = computeMetrics(state);
+  const tigaBesar = [...ringkas.categories].sort((a, b) => b.spent - a.spent).slice(0, 3);
+  const kategoriLebih = ringkas.categories.filter((kat) => kat.over);
+
+  const itemGrafik = ringkas.categories.map((kat) => ({
+    label: kat.name,
+    value: kat.spent,
+    budget: kat.budget,
+    over: kat.over,
+  }));
+
+  const htmlPeringkat = tigaBesar.map((kat, idx) => itemPeringkat(kat, idx, ringkas.totalSpent)).join('');
+
+  const htmlTagihan = ringkas.dueSoonBills.length === 0
+    ? '<div class="empty-state">Semua tagihan dalam 7 hari ke depan sudah lunas.</div>'
+    : `<ul class="bill-due-list">${ringkas.dueSoonBills.map(itemTagihanJatuhTempo).join('')}</ul>`;
+
+  const htmlSaran = kotakSaran(kategoriLebih, ringkas.remaining);
 
   return `
     <section class="page-header">
@@ -125,23 +140,23 @@ export function renderDashboard(state) {
     <section class="stats-grid" aria-label="Kartu ringkasan bulan ini">
       <article class="stat-card accent-green">
         <div class="stat-label">Pemasukan</div>
-        <div class="stat-value text-green">${formatRp(m.totalIncome)}</div>
-        <p class="stat-note">Gaji ${formatRp(DATA.income.gaji)} + Usaha ${formatRp(DATA.income.usahaSampingan)}${m.totalIncome > DATA.income.total ? ` + tambahan ${formatRp(m.totalIncome - DATA.income.total)}` : ''}</p>
+        <div class="stat-value text-green">${formatRp(ringkas.totalIncome)}</div>
+        <p class="stat-note">Gaji ${formatRp(DATA.income.gaji)} + Usaha ${formatRp(DATA.income.usahaSampingan)}${ringkas.totalIncome > DATA.income.total ? ` + tambahan ${formatRp(ringkas.totalIncome - DATA.income.total)}` : ''}</p>
       </article>
       <article class="stat-card">
         <div class="stat-label">Pengeluaran</div>
-        <div class="stat-value">${formatRp(m.totalSpent)}</div>
-        <p class="stat-note">Dari plafon anggaran ${formatRp(m.totalBudget)}</p>
+        <div class="stat-value">${formatRp(ringkas.totalSpent)}</div>
+        <p class="stat-note">Dari plafon anggaran ${formatRp(ringkas.totalBudget)}</p>
       </article>
-      <article class="stat-card${m.remaining < 0 ? ' accent-red' : ' accent-green'}">
+      <article class="stat-card${ringkas.remaining < 0 ? ' accent-red' : ' accent-green'}">
         <div class="stat-label">Sisa</div>
-        <div class="stat-value${m.remaining < 0 ? ' text-danger' : ''}">${formatRp(m.remaining)}</div>
-        <p class="stat-note">${m.remaining < 0 ? 'Defisit terhadap pemasukan' : 'Surplus kas berjalan'}</p>
+        <div class="stat-value${ringkas.remaining < 0 ? ' text-danger' : ''}">${formatRp(ringkas.remaining)}</div>
+        <p class="stat-note">${ringkas.remaining < 0 ? 'Defisit terhadap pemasukan' : 'Surplus kas berjalan'}</p>
       </article>
       <article class="stat-card accent-green">
         <div class="stat-label">Tingkat Tabungan</div>
-        <div class="stat-value">${formatPct(m.savingsRate)}</div>
-        <p class="stat-note">Setoran tabungan ${formatRp(m.tabunganSpent)}</p>
+        <div class="stat-value">${formatPct(ringkas.savingsRate)}</div>
+        <p class="stat-note">Setoran tabungan ${formatRp(ringkas.tabunganSpent)}</p>
       </article>
     </section>
 
@@ -149,7 +164,7 @@ export function renderDashboard(state) {
       <section class="panel">
         <h2 class="panel-title">Pengeluaran per Kategori vs Batas Anggaran</h2>
         <div class="chart-wrap">
-          ${barChart(chartItems, { title: 'Pengeluaran per kategori bulan November 2026' })}
+          ${barChart(itemGrafik, { title: 'Pengeluaran per kategori bulan November 2026' })}
         </div>
         <p class="stat-note" style="margin-top:0.55rem">Garis putus-putus menandakan batas anggaran kategori. Batang merah menandakan pos melebihi anggaran.</p>
       </section>
@@ -157,45 +172,45 @@ export function renderDashboard(state) {
       <div class="stack-col">
         <section class="panel">
           <h2 class="panel-title">3 Kategori Terbesar</h2>
-          <ol class="rank-list">${topHtml}</ol>
+          <ol class="rank-list">${htmlPeringkat}</ol>
         </section>
 
         <section class="panel">
           <h2 class="panel-title">Tagihan Jatuh Tempo (7 Hari)</h2>
-          ${dueHtml}
+          ${htmlTagihan}
         </section>
       </div>
     </div>
 
-    ${tipHtml}
+    ${htmlSaran}
   `;
 }
 
-export function renderBudget(state) {
-  const m = computeMetrics(state);
+function kartuAnggaran(kat) {
+  const lencana = kat.over
+    ? `<span class="badge badge-over">LEBIH ${formatRp(kat.spent - kat.budget)}</span>`
+    : `<span class="${kat.diff < 0 ? 'text-danger' : 'text-green'}">Sisa ${formatRp(kat.diff)}</span>`;
 
-  const cards = m.categories.map((c) => {
-    const overWarning = c.over
-      ? `<span class="badge badge-over">LEBIH ${formatRp(c.spent - c.budget)}</span>`
-      : `<span class="${c.diff < 0 ? 'text-danger' : 'text-green'}">Sisa ${formatRp(c.diff)}</span>`;
-
-    return `<article class="budget-card${c.over ? ' is-over' : ''}">
+  return `<article class="budget-card${kat.over ? ' is-over' : ''}">
       <div class="budget-top">
-        <h2 class="budget-name">${escapeHtml(c.name)}</h2>
-        <span class="budget-pct${c.over ? ' text-danger' : ''}">${formatPct(c.pct)}</span>
+        <h2 class="budget-name">${escapeHtml(kat.name)}</h2>
+        <span class="budget-pct${kat.over ? ' text-danger' : ''}">${formatPct(kat.pct)}</span>
       </div>
       <div class="budget-figures">
-        Terpakai <strong>${formatRp(c.spent)}</strong> dari anggaran <strong>${formatRp(c.budget)}</strong>
+        Terpakai <strong>${formatRp(kat.spent)}</strong> dari anggaran <strong>${formatRp(kat.budget)}</strong>
       </div>
-      ${progressBar(c.spent, c.budget, c.name)}
+      ${progressBar(kat.spent, kat.budget, kat.name)}
       <div class="budget-foot">
         <span>Status Pos</span>
-        ${overWarning}
+        ${lencana}
       </div>
     </article>`;
-  }).join('');
+}
 
-  const totalPct = m.totalBudget > 0 ? (m.totalSpent / m.totalBudget) * 100 : 0;
+export function renderBudget(state) {
+  const ringkas = computeMetrics(state);
+  const kartu = ringkas.categories.map(kartuAnggaran).join('');
+  const persenTotal = ringkas.totalBudget > 0 ? (ringkas.totalSpent / ringkas.totalBudget) * 100 : 0;
 
   return `
     <section class="page-header">
@@ -208,56 +223,72 @@ export function renderBudget(state) {
     <section class="stats-grid" aria-label="Total anggaran">
       <article class="stat-card">
         <div class="stat-label">Total Anggaran</div>
-        <div class="stat-value">${formatRp(m.totalBudget)}</div>
+        <div class="stat-value">${formatRp(ringkas.totalBudget)}</div>
         <p class="stat-note">8 kategori kebutuhan keluarga</p>
       </article>
       <article class="stat-card">
         <div class="stat-label">Total Terpakai</div>
-        <div class="stat-value">${formatRp(m.totalSpent)}</div>
-        <p class="stat-note">${formatPct(totalPct)} dari total anggaran</p>
+        <div class="stat-value">${formatRp(ringkas.totalSpent)}</div>
+        <p class="stat-note">${formatPct(persenTotal)} dari total anggaran</p>
       </article>
-      <article class="stat-card${m.budgetRemaining < 0 ? ' accent-red' : ' accent-green'}">
+      <article class="stat-card${ringkas.budgetRemaining < 0 ? ' accent-red' : ' accent-green'}">
         <div class="stat-label">Sisa Anggaran</div>
-        <div class="stat-value${m.budgetRemaining < 0 ? ' text-danger' : ''}">${formatRp(m.budgetRemaining)}</div>
-        <p class="stat-note">Sisa kas dari pemasukan: <strong class="${m.remaining < 0 ? 'text-danger' : ''}">${formatRp(m.remaining)}</strong></p>
+        <div class="stat-value${ringkas.budgetRemaining < 0 ? ' text-danger' : ''}">${formatRp(ringkas.budgetRemaining)}</div>
+        <p class="stat-note">Sisa kas dari pemasukan: <strong class="${ringkas.remaining < 0 ? 'text-danger' : ''}">${formatRp(ringkas.remaining)}</strong></p>
       </article>
     </section>
 
     <section class="budget-list" aria-label="Rincian kategori anggaran">
-      ${cards}
+      ${kartu}
     </section>
   `;
 }
 
-export function renderTransactions(state, ui) {
-  const maxDate = getMaxAllowedDate();
-  const draft = ui.txDraft || {
+function barisTransaksi(tx) {
+  const pemasukan = tx.type === 'income';
+  const bertanda = pemasukan ? `+${formatRp(tx.amount)}` : formatRp(-tx.amount);
+  const deskripsiSingkat = truncateText(tx.description, 68);
+  return `<tr>
+              <td data-label="Tanggal">${formatDate(tx.date)}</td>
+              <td data-label="Deskripsi"><div class="tx-desc" title="${escapeHtml(tx.description)}">${escapeHtml(deskripsiSingkat)}</div></td>
+              <td data-label="Kategori">${escapeHtml(tx.category)}</td>
+              <td data-label="Jenis"><span class="badge ${pemasukan ? 'badge-income' : 'badge-expense'}">${pemasukan ? 'Pemasukan' : 'Pengeluaran'}</span></td>
+              <td data-label="Nominal" class="num-col ${pemasukan ? 'text-green' : ''}"><strong>${bertanda}</strong></td>
+              <td data-label="Aksi" class="num-col">
+                <button type="button" class="btn btn-danger-outline btn-sm" data-delete-tx="${escapeHtml(tx.id)}" aria-label="Hapus ${escapeHtml(deskripsiSingkat)}">Hapus</button>
+              </td>
+            </tr>`;
+}
+
+export function renderTransactions(state, antar) {
+  const tanggalMaks = getMaxAllowedDate();
+  const draf = antar.txDraft || {
     date: DATA.month.referenceDate,
     description: '',
     category: 'Belanja Harian',
     amount: '',
-    type: 'expense'
+    type: 'expense',
   };
 
-  const categoryOptions = VALID_CATEGORIES.map((cat) => (
-    `<option value="${escapeHtml(cat)}"${draft.category === cat ? ' selected' : ''}>${escapeHtml(cat)}</option>`
+  const opsiKategori = VALID_CATEGORIES.map((kat) => (
+    `<option value="${escapeHtml(kat)}"${draf.category === kat ? ' selected' : ''}>${escapeHtml(kat)}</option>`
   )).join('');
 
-  const filterCatOptions = ['all', ...VALID_CATEGORIES].map((cat) => {
-    const label = cat === 'all' ? 'Semua Kategori' : cat;
-    return `<option value="${escapeHtml(cat)}"${ui.txFilterCategory === cat ? ' selected' : ''}>${escapeHtml(label)}</option>`;
+  const opsiFilterKategori = ['all', ...VALID_CATEGORIES].map((kat) => {
+    const label = kat === 'all' ? 'Semua Kategori' : kat;
+    return `<option value="${escapeHtml(kat)}"${antar.txFilterCategory === kat ? ' selected' : ''}>${escapeHtml(label)}</option>`;
   }).join('');
 
-  const filtered = [...state.transactions]
-    .filter((t) => (ui.txFilterType === 'all' ? true : t.type === ui.txFilterType))
-    .filter((t) => (ui.txFilterCategory === 'all' ? true : t.category === ui.txFilterCategory))
+  const tersaring = [...state.transactions]
+    .filter((tx) => (antar.txFilterType === 'all' ? true : tx.type === antar.txFilterType))
+    .filter((tx) => (antar.txFilterCategory === 'all' ? true : tx.category === antar.txFilterCategory))
     .sort((a, b) => b.date.localeCompare(a.date) || b.id.localeCompare(a.id));
 
-  const feedbackHtml = ui.txFeedback
-    ? `<p id="tx-feedback" class="form-feedback ${ui.txFeedback.isError ? 'is-error' : 'is-ok'}" role="alert">${escapeHtml(ui.txFeedback.text)}</p>`
+  const htmlUmpan = antar.txFeedback
+    ? `<p id="tx-feedback" class="form-feedback ${antar.txFeedback.isError ? 'is-error' : 'is-ok'}" role="alert">${escapeHtml(antar.txFeedback.text)}</p>`
     : '';
 
-  const listHtml = filtered.length === 0
+  const htmlDaftar = tersaring.length === 0
     ? '<div class="empty-state" role="status">Tidak ada transaksi yang sesuai dengan filter yang dipilih.</div>'
     : `<table class="data-table">
         <thead>
@@ -271,21 +302,7 @@ export function renderTransactions(state, ui) {
           </tr>
         </thead>
         <tbody>
-          ${filtered.map((tx) => {
-            const isInc = tx.type === 'income';
-            const signed = isInc ? `+${formatRp(tx.amount)}` : formatRp(-tx.amount);
-            const shortDesc = truncateText(tx.description, 68);
-            return `<tr>
-              <td data-label="Tanggal">${formatDate(tx.date)}</td>
-              <td data-label="Deskripsi"><div class="tx-desc" title="${escapeHtml(tx.description)}">${escapeHtml(shortDesc)}</div></td>
-              <td data-label="Kategori">${escapeHtml(tx.category)}</td>
-              <td data-label="Jenis"><span class="badge ${isInc ? 'badge-income' : 'badge-expense'}">${isInc ? 'Pemasukan' : 'Pengeluaran'}</span></td>
-              <td data-label="Nominal" class="num-col ${isInc ? 'text-green' : ''}"><strong>${signed}</strong></td>
-              <td data-label="Aksi" class="num-col">
-                <button type="button" class="btn btn-danger-outline btn-sm" data-delete-tx="${escapeHtml(tx.id)}" aria-label="Hapus ${escapeHtml(shortDesc)}">Hapus</button>
-              </td>
-            </tr>`;
-          }).join('')}
+          ${tersaring.map(barisTransaksi).join('')}
         </tbody>
       </table>`;
 
@@ -302,61 +319,77 @@ export function renderTransactions(state, ui) {
       <form id="tx-form" class="form-grid" novalidate>
         <div class="field">
           <label for="tx-date">Tanggal</label>
-          <input id="tx-date" name="date" type="date" value="${escapeHtml(draft.date)}" max="${escapeHtml(maxDate)}" required>
+          <input id="tx-date" name="date" type="date" value="${escapeHtml(draf.date)}" max="${escapeHtml(tanggalMaks)}" required>
         </div>
         <div class="field field-wide">
           <label for="tx-description">Deskripsi</label>
-          <input id="tx-description" name="description" type="text" maxlength="200" placeholder="Contoh: Belanja sayur di Pasar Minggu" value="${escapeHtml(draft.description)}" required>
+          <input id="tx-description" name="description" type="text" maxlength="200" placeholder="Contoh: Belanja sayur di Pasar Minggu" value="${escapeHtml(draf.description)}" required>
         </div>
         <div class="field">
           <label for="tx-type">Jenis</label>
           <select id="tx-type" name="type">
-            <option value="expense"${draft.type === 'expense' ? ' selected' : ''}>Pengeluaran</option>
-            <option value="income"${draft.type === 'income' ? ' selected' : ''}>Pemasukan</option>
+            <option value="expense"${draf.type === 'expense' ? ' selected' : ''}>Pengeluaran</option>
+            <option value="income"${draf.type === 'income' ? ' selected' : ''}>Pemasukan</option>
           </select>
         </div>
         <div class="field">
           <label for="tx-category">Kategori</label>
-          <select id="tx-category" name="category">${categoryOptions}</select>
+          <select id="tx-category" name="category">${opsiKategori}</select>
         </div>
         <div class="field">
           <label for="tx-amount">Nominal (Rp)</label>
-          <input id="tx-amount" name="amount" type="number" step="1" min="1" placeholder="150000" value="${escapeHtml(draft.amount)}" required>
+          <input id="tx-amount" name="amount" type="number" step="1" min="1" placeholder="150000" value="${escapeHtml(draf.amount)}" required>
         </div>
         <div class="field">
           <button type="submit" class="btn btn-primary" data-submit-btn>Simpan Transaksi</button>
         </div>
       </form>
-      ${feedbackHtml}
+      ${htmlUmpan}
     </section>
 
     <section class="panel">
       <div class="filter-bar">
         <div class="pill-group" role="group" aria-label="Filter jenis transaksi">
-          <button type="button" class="pill-btn${ui.txFilterType === 'all' ? ' is-active' : ''}" data-filter-type="all">Semua (${state.transactions.length})</button>
-          <button type="button" class="pill-btn${ui.txFilterType === 'income' ? ' is-active' : ''}" data-filter-type="income">Pemasukan</button>
-          <button type="button" class="pill-btn${ui.txFilterType === 'expense' ? ' is-active' : ''}" data-filter-type="expense">Pengeluaran</button>
+          <button type="button" class="pill-btn${antar.txFilterType === 'all' ? ' is-active' : ''}" data-filter-type="all">Semua (${state.transactions.length})</button>
+          <button type="button" class="pill-btn${antar.txFilterType === 'income' ? ' is-active' : ''}" data-filter-type="income">Pemasukan</button>
+          <button type="button" class="pill-btn${antar.txFilterType === 'expense' ? ' is-active' : ''}" data-filter-type="expense">Pengeluaran</button>
         </div>
         <div>
           <select class="filter-select" id="filter-category" data-filter-category aria-label="Filter per kategori">
-            ${filterCatOptions}
+            ${opsiFilterKategori}
           </select>
         </div>
       </div>
-      ${listHtml}
+      ${htmlDaftar}
     </section>
   `;
 }
 
-export function renderBills(state, ui) {
-  const paidBills = state.bills.filter((b) => b.paid);
-  const unpaidBills = state.bills.filter((b) => !b.paid);
-  const totalPaid = paidBills.reduce((s, b) => s + b.amount, 0);
-  const totalUnpaid = unpaidBills.reduce((s, b) => s + b.amount, 0);
-  const sorted = [...state.bills].sort((a, b) => Number(a.paid) - Number(b.paid) || a.dueDate.localeCompare(b.dueDate));
+function barisTagihan(tagihan) {
+  return `<tr>
+            <td data-label="Tagihan"><strong>${escapeHtml(tagihan.name)}</strong></td>
+            <td data-label="Jatuh Tempo">${formatDate(tagihan.dueDate)}</td>
+            <td data-label="Nominal" class="num-col"><strong>${formatRp(tagihan.amount)}</strong></td>
+            <td data-label="Status">
+              <span class="badge ${tagihan.paid ? 'badge-paid' : 'badge-unpaid'}">${tagihan.paid ? 'LUNAS' : 'BELUM'}</span>
+            </td>
+            <td data-label="Tindakan" class="num-col">
+              ${tagihan.paid
+                ? `<button type="button" class="btn btn-paid btn-sm" data-pay-bill="${escapeHtml(tagihan.id)}" disabled>Tandai lunas</button>`
+                : `<button type="button" class="btn btn-primary btn-sm" data-pay-bill="${escapeHtml(tagihan.id)}">Tandai lunas</button>`}
+            </td>
+          </tr>`;
+}
 
-  const feedbackHtml = ui.billFeedback
-    ? `<p class="form-feedback is-ok" role="status" style="margin-bottom:1rem">${escapeHtml(ui.billFeedback)}</p>`
+export function renderBills(state, antar) {
+  const lunas = state.bills.filter((tagihan) => tagihan.paid);
+  const belum = state.bills.filter((tagihan) => tagihan.paid === false);
+  const totalLunas = lunas.reduce((jumlah, tagihan) => jumlah + tagihan.amount, 0);
+  const totalBelum = belum.reduce((jumlah, tagihan) => jumlah + tagihan.amount, 0);
+  const terurut = [...state.bills].sort((a, b) => Number(a.paid) - Number(b.paid) || a.dueDate.localeCompare(b.dueDate));
+
+  const htmlUmpan = antar.billFeedback
+    ? `<p class="form-feedback is-ok" role="status" style="margin-bottom:1rem">${escapeHtml(antar.billFeedback)}</p>`
     : '';
 
   return `
@@ -369,20 +402,20 @@ export function renderBills(state, ui) {
 
     <section class="stats-grid" aria-label="Ringkasan tagihan">
       <article class="stat-card accent-red">
-        <div class="stat-label">Belum Dibayar (${unpaidBills.length})</div>
-        <div class="stat-value${totalUnpaid > 0 ? ' text-danger' : ''}">${formatRp(totalUnpaid)}</div>
-        <p class="stat-note">${unpaidBills.length > 0 ? 'Perlu pelunasan segera' : 'Seluruh tagihan beres'}</p>
+        <div class="stat-label">Belum Dibayar (${belum.length})</div>
+        <div class="stat-value${totalBelum > 0 ? ' text-danger' : ''}">${formatRp(totalBelum)}</div>
+        <p class="stat-note">${belum.length > 0 ? 'Perlu pelunasan segera' : 'Seluruh tagihan beres'}</p>
       </article>
       <article class="stat-card accent-green">
-        <div class="stat-label">Sudah Lunas (${paidBills.length})</div>
-        <div class="stat-value text-green">${formatRp(totalPaid)}</div>
+        <div class="stat-label">Sudah Lunas (${lunas.length})</div>
+        <div class="stat-value text-green">${formatRp(totalLunas)}</div>
         <p class="stat-note">Dari total ${state.bills.length} tagihan rutin</p>
       </article>
     </section>
 
     <section class="panel">
       <h2 class="panel-title">Daftar Tagihan November 2026</h2>
-      ${feedbackHtml}
+      ${htmlUmpan}
       <table class="data-table">
         <thead>
           <tr>
@@ -394,19 +427,7 @@ export function renderBills(state, ui) {
           </tr>
         </thead>
         <tbody>
-          ${sorted.map((b) => `<tr>
-            <td data-label="Tagihan"><strong>${escapeHtml(b.name)}</strong></td>
-            <td data-label="Jatuh Tempo">${formatDate(b.dueDate)}</td>
-            <td data-label="Nominal" class="num-col"><strong>${formatRp(b.amount)}</strong></td>
-            <td data-label="Status">
-              <span class="badge ${b.paid ? 'badge-paid' : 'badge-unpaid'}">${b.paid ? 'LUNAS' : 'BELUM'}</span>
-            </td>
-            <td data-label="Tindakan" class="num-col">
-              ${b.paid
-                ? `<button type="button" class="btn btn-paid btn-sm" data-pay-bill="${escapeHtml(b.id)}" disabled>Tandai lunas</button>`
-                : `<button type="button" class="btn btn-primary btn-sm" data-pay-bill="${escapeHtml(b.id)}">Tandai lunas</button>`}
-            </td>
-          </tr>`).join('')}
+          ${terurut.map(barisTagihan).join('')}
         </tbody>
       </table>
     </section>
@@ -414,28 +435,28 @@ export function renderBills(state, ui) {
 }
 
 export function renderReport(state) {
-  const m = computeMetrics(state);
-  const months = DATA.history.map((h) => (
-    h.id === '2026-11'
-      ? { ...h, income: m.totalIncome, spent: m.totalSpent, byCategory: m.spentByCategory }
-      : h
+  const ringkas = computeMetrics(state);
+  const bulanan = DATA.history.map((riwayat) => (
+    riwayat.id === '2026-11'
+      ? { ...riwayat, income: ringkas.totalIncome, spent: ringkas.totalSpent, byCategory: ringkas.spentByCategory }
+      : riwayat
   ));
 
-  const remainings = months.map((row) => row.income - row.spent);
-  const avgRemaining = Math.round(remainings.reduce((a, b) => a + b, 0) / months.length);
+  const sisaPerBulan = bulanan.map((baris) => baris.income - baris.spent);
+  const rataSisa = Math.round(sisaPerBulan.reduce((a, b) => a + b, 0) / bulanan.length);
 
-  const octByCat = DATA.history[1].byCategory;
-  const sepByCat = DATA.history[0].byCategory;
-  let risingName = DATA.categories[0].name;
-  let risingDelta = -Infinity;
-  for (const cat of DATA.categories) {
-    const delta = (m.spentByCategory[cat.name] || 0) - (octByCat[cat.name] || 0);
-    if (delta > risingDelta) {
-      risingDelta = delta;
-      risingName = cat.name;
+  const perKategoriOkt = DATA.history[1].byCategory;
+  const perKategoriSep = DATA.history[0].byCategory;
+  let namaNaik = DATA.categories[0].name;
+  let deltaNaik = -Infinity;
+  for (const kat of DATA.categories) {
+    const delta = (ringkas.spentByCategory[kat.name] || 0) - (perKategoriOkt[kat.name] || 0);
+    if (delta > deltaNaik) {
+      deltaNaik = delta;
+      namaNaik = kat.name;
     }
   }
-  const vsSep = (m.spentByCategory[risingName] || 0) - (sepByCat[risingName] || 0);
+  const dariSep = (ringkas.spentByCategory[namaNaik] || 0) - (perKategoriSep[namaNaik] || 0);
 
   return `
     <section class="page-header">
@@ -449,7 +470,7 @@ export function renderReport(state) {
       <section class="panel">
         <h2 class="panel-title">Grafik Pemasukan vs Pengeluaran</h2>
         <div class="chart-wrap">
-          ${comparisonBarChart(months)}
+          ${comparisonBarChart(bulanan)}
         </div>
       </section>
 
@@ -458,11 +479,11 @@ export function renderReport(state) {
         <div class="insight-grid">
           <div class="insight-card">
             <div class="stat-label">Kenaikan Kategori Terbesar</div>
-            <p style="margin:0.35rem 0 0"><strong>${escapeHtml(risingName)}</strong> mengalami lonjakan tertinggi bulan ini (${risingDelta >= 0 ? `naik ${formatRp(risingDelta)}` : `turun ${formatRp(Math.abs(risingDelta))}`} dibanding Oktober, dan ${vsSep >= 0 ? `naik ${formatRp(vsSep)}` : `turun ${formatRp(Math.abs(vsSep))}`} dari September).</p>
+            <p style="margin:0.35rem 0 0"><strong>${escapeHtml(namaNaik)}</strong> mengalami lonjakan tertinggi bulan ini (${deltaNaik >= 0 ? `naik ${formatRp(deltaNaik)}` : `turun ${formatRp(Math.abs(deltaNaik))}`} dibanding Oktober, dan ${dariSep >= 0 ? `naik ${formatRp(dariSep)}` : `turun ${formatRp(Math.abs(dariSep))}`} dari September).</p>
           </div>
           <div class="insight-card">
             <div class="stat-label">Rata-rata Sisa Bulanan</div>
-            <p style="margin:0.35rem 0 0">Rata-rata sisa kas bersih selama Sep–Nov 2026 adalah <strong class="${avgRemaining < 0 ? 'text-danger' : 'text-green'}">${formatRp(avgRemaining)}</strong> per bulan.</p>
+            <p style="margin:0.35rem 0 0">Rata-rata sisa kas bersih selama Sep–Nov 2026 adalah <strong class="${rataSisa < 0 ? 'text-danger' : 'text-green'}">${formatRp(rataSisa)}</strong> per bulan.</p>
           </div>
         </div>
       </section>
@@ -481,15 +502,15 @@ export function renderReport(state) {
           </tr>
         </thead>
         <tbody>
-          ${months.map((row) => {
-            const rem = row.income - row.spent;
-            const ratio = row.income > 0 ? (rem / row.income) * 100 : 0;
+          ${bulanan.map((baris) => {
+            const sisaBulan = baris.income - baris.spent;
+            const rasio = baris.income > 0 ? (sisaBulan / baris.income) * 100 : 0;
             return `<tr>
-              <td data-label="Bulan"><strong>${escapeHtml(row.fullLabel)}</strong></td>
-              <td data-label="Pemasukan" class="num-col">${formatRp(row.income)}</td>
-              <td data-label="Pengeluaran" class="num-col">${formatRp(row.spent)}</td>
-              <td data-label="Sisa Bersih" class="num-col ${rem < 0 ? 'text-danger' : 'text-green'}"><strong>${formatRp(rem)}</strong></td>
-              <td data-label="Rasio Sisa" class="num-col">${formatPct(ratio)}</td>
+              <td data-label="Bulan"><strong>${escapeHtml(baris.fullLabel)}</strong></td>
+              <td data-label="Pemasukan" class="num-col">${formatRp(baris.income)}</td>
+              <td data-label="Pengeluaran" class="num-col">${formatRp(baris.spent)}</td>
+              <td data-label="Sisa Bersih" class="num-col ${sisaBulan < 0 ? 'text-danger' : 'text-green'}"><strong>${formatRp(sisaBulan)}</strong></td>
+              <td data-label="Rasio Sisa" class="num-col">${formatPct(rasio)}</td>
             </tr>`;
           }).join('')}
         </tbody>
@@ -498,35 +519,37 @@ export function renderReport(state) {
   `;
 }
 
-export function renderGoals(state, ui) {
-  const draft = ui.goalDraft || { goalId: state.goals[0]?.id || 'goal-1', amount: '' };
-  const goalOptions = state.goals.map((g) => (
-    `<option value="${escapeHtml(g.id)}"${draft.goalId === g.id ? ' selected' : ''}>${escapeHtml(g.name)} (Target ${formatRp(g.target)})</option>`
-  )).join('');
-
-  const feedbackHtml = ui.goalFeedback
-    ? `<p id="goal-feedback" class="form-feedback ${ui.goalFeedback.isError ? 'is-error' : 'is-ok'}" role="alert">${escapeHtml(ui.goalFeedback.text)}</p>`
-    : '';
-
-  const cardsHtml = state.goals.map((g) => {
-    const pct = g.target > 0 ? (g.saved / g.target) * 100 : 0;
-    const shortfall = Math.max(0, g.target - g.saved);
-    const trackPct = Math.min(100, Math.max(0, pct));
-    return `<article class="goal-card">
+function kartuTujuan(tujuan) {
+  const persen = tujuan.target > 0 ? (tujuan.saved / tujuan.target) * 100 : 0;
+  const kurang = Math.max(0, tujuan.target - tujuan.saved);
+  const persenBatang = Math.min(100, Math.max(0, persen));
+  return `<article class="goal-card">
       <div class="budget-top">
-        <h2 class="budget-name">${escapeHtml(g.name)}</h2>
-        <span class="budget-pct text-green">${formatPct(pct)}</span>
+        <h2 class="budget-name">${escapeHtml(tujuan.name)}</h2>
+        <span class="budget-pct text-green">${formatPct(persen)}</span>
       </div>
-      <div class="stat-value" style="font-size:1.75rem;margin-bottom:0.25rem">${formatRp(g.saved)}</div>
-      <div class="budget-figures">Target <strong>${formatRp(g.target)}</strong></div>
-      <div class="progress-track" role="progressbar" aria-label="${escapeHtml(g.name)}" aria-valuenow="${Math.round(pct)}" aria-valuemin="0" aria-valuemax="100">
-        <div class="progress-fill" style="width: ${trackPct.toFixed(1)}%"></div>
+      <div class="stat-value" style="font-size:1.75rem;margin-bottom:0.25rem">${formatRp(tujuan.saved)}</div>
+      <div class="budget-figures">Target <strong>${formatRp(tujuan.target)}</strong></div>
+      <div class="progress-track" role="progressbar" aria-label="${escapeHtml(tujuan.name)}" aria-valuenow="${Math.round(persen)}" aria-valuemin="0" aria-valuemax="100">
+        <div class="progress-fill" style="width: ${persenBatang.toFixed(1)}%"></div>
       </div>
       <div class="budget-foot">
-        <span>${shortfall === 0 ? 'Target tercapai!' : `Kurang ${formatRp(shortfall)}`}</span>
+        <span>${kurang === 0 ? 'Target tercapai!' : `Kurang ${formatRp(kurang)}`}</span>
       </div>
     </article>`;
-  }).join('');
+}
+
+export function renderGoals(state, antar) {
+  const draf = antar.goalDraft || { goalId: state.goals[0]?.id || 'goal-1', amount: '' };
+  const opsiTujuan = state.goals.map((tujuan) => (
+    `<option value="${escapeHtml(tujuan.id)}"${draf.goalId === tujuan.id ? ' selected' : ''}>${escapeHtml(tujuan.name)} (Target ${formatRp(tujuan.target)})</option>`
+  )).join('');
+
+  const htmlUmpan = antar.goalFeedback
+    ? `<p id="goal-feedback" class="form-feedback ${antar.goalFeedback.isError ? 'is-error' : 'is-ok'}" role="alert">${escapeHtml(antar.goalFeedback.text)}</p>`
+    : '';
+
+  const htmlKartu = state.goals.map(kartuTujuan).join('');
 
   return `
     <section class="page-header">
@@ -537,7 +560,7 @@ export function renderGoals(state, ui) {
     </section>
 
     <section class="goals-grid" aria-label="Daftar tujuan tabungan">
-      ${cardsHtml}
+      ${htmlKartu}
     </section>
 
     <section class="panel">
@@ -545,17 +568,17 @@ export function renderGoals(state, ui) {
       <form id="goal-form" class="form-grid" novalidate>
         <div class="field field-wide">
           <label for="goal-select">Pilih Tujuan</label>
-          <select id="goal-select" name="goalId">${goalOptions}</select>
+          <select id="goal-select" name="goalId">${opsiTujuan}</select>
         </div>
         <div class="field">
           <label for="goal-amount">Nominal Setoran (Rp)</label>
-          <input id="goal-amount" name="amount" type="number" step="1" placeholder="250000" value="${escapeHtml(draft.amount)}" required>
+          <input id="goal-amount" name="amount" type="number" step="1" placeholder="250000" value="${escapeHtml(draf.amount)}" required>
         </div>
         <div class="field">
           <button type="submit" class="btn btn-primary" data-submit-btn>Tambah Setoran</button>
         </div>
       </form>
-      ${feedbackHtml}
+      ${htmlUmpan}
     </section>
   `;
 }
