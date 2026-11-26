@@ -1,0 +1,6 @@
+[
+  { "file": "1-dashboard.png", "path": "#/", "viewport": { "width": 1280, "height": 800 } },
+  { "file": "2-anggaran.png", "path": "#/anggaran", "viewport": { "width": 1280, "height": 800 } },
+  { "file": "3-transaksi-phone.png", "path": "#/transaksi", "viewport": { "width": 390, "height": 844 } },
+  { "file": "4-laporan.png", "path": "#/laporan", "viewport": { "width": 1280, "height": 800 } }
+]
