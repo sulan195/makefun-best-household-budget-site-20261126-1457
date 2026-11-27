@@ -17,7 +17,7 @@ function barisBatang(item, geometri) {
   const nilai = Math.max(0, Number(item.value) || 0);
   const batas = Math.max(0, Number(item.budget) || 0);
   const lebih = Boolean(item.over || (batas > 0 && nilai > batas));
-  const lebarIsi = Math.max(nilai > 0 ? 4 : 0, Math.round((nilai / geometri.maxVal) * barMaxW));
+  const lebarIsi = Math.min(barMaxW, Math.max(nilai > 0 ? 4 : 0, Math.round((nilai / geometri.maxVal) * barMaxW)));
   const posisiBatas = batas > 0 ? barX + Math.round((batas / geometri.maxVal) * barMaxW) : 0;
   const warnaIsi = lebih ? WARNA_BAR_LEBIH : WARNA_BAR;
   const warnaTeks = lebih ? WARNA_BAR_LEBIH : WARNA_TEKST;
@@ -105,6 +105,85 @@ export function comparisonBarChart(months) {
     `    <text x="150" y="21" fill="${WARNA_TEKST}" font-size="12" font-weight="700">Pengeluaran</text>`,
     `    <line x1="35" y1="${geometri.chartBottom}" x2="535" y2="${geometri.chartBottom}" stroke="${WARNA_SUMBU}" stroke-width="2" />`,
     '    ' + kelompok,
+    '  </svg>',
+  ].join('\n');
+}
+
+const WARNA_DONUT = ['#1f7a4d', '#16324a', '#c9a227', '#4d8a6f', '#7a9ab0', '#c0392b', '#8a6d3b', '#5b7a99'];
+
+function irisDonut(segmen, awal, total) {
+  const r = 82;
+  const keliling = 2 * Math.PI * r;
+  const panjang = (segmen.value / total) * keliling;
+  const celah = Math.max(0, keliling - panjang);
+  const putar = -90 + (awal / total) * 360;
+  return [
+    '    <circle cx="110" cy="110" r="82" fill="none"',
+    `      stroke="${segmen.color}" stroke-width="34"`,
+    `      stroke-dasharray="${panjang.toFixed(2)} ${celah.toFixed(2)}"`,
+    `      transform="rotate(${putar.toFixed(2)} 110 110)" />`,
+  ].join('\n');
+}
+
+export function donutChart(segments, options = {}) {
+  const daftar = (Array.isArray(segments) ? segments : [])
+    .map((s, i) => ({
+      label: String(s.label || ''),
+      value: Math.max(0, Number(s.value) || 0),
+      color: s.color || WARNA_DONUT[i % WARNA_DONUT.length],
+    }))
+    .filter((s) => s.value > 0);
+  const judul = escapeHtml(options.title || 'Pangsa pengeluaran per kategori');
+  const total = daftar.reduce((a, s) => a + s.value, 0);
+  if (daftar.length === 0 || total <= 0) {
+    return `<svg class="chart-svg" viewBox="0 0 220 220" role="img" aria-label="${judul}"><title>${judul}</title><text x="110" y="115" text-anchor="middle" fill="#516577" font-size="14">Belum ada data.</text></svg>`;
+  }
+  let berjalan = 0;
+  const iris = daftar.map((s) => {
+    const baris = irisDonut(s, berjalan, total);
+    berjalan += s.value;
+    return baris;
+  }).join('\n');
+  const legenda = daftar.map((s) => {
+    const pangsa = (s.value / total) * 100;
+    return `<li class="donut-legend-item"><span class="donut-swatch" style="background:${s.color}"></span><span>${escapeHtml(s.label)}</span><strong>${formatPct(pangsa)} · ${escapeHtml(formatRp(s.value))}</strong></li>`;
+  }).join('');
+  return [
+    '<div class="donut-wrap">',
+    `<svg class="chart-svg donut-svg" viewBox="0 0 220 220" role="img" aria-label="${judul}">`,
+    `    <title>${judul}</title>`,
+    '    <circle cx="110" cy="110" r="82" fill="none" stroke="#f1eadc" stroke-width="34" />',
+    '    ' + iris,
+    `    <text x="110" y="104" text-anchor="middle" fill="#16324a" font-size="15" font-weight="700">Total</text>`,
+    `    <text x="110" y="128" text-anchor="middle" fill="#16324a" font-size="17" font-weight="800">${escapeHtml(formatRp(total))}</text>`,
+    '  </svg>',
+    `<ul class="donut-legend">${legenda}</ul>`,
+    '</div>',
+  ].join('\n');
+}
+
+export function healthGauge(score, options = {}) {
+  const nilai = Math.max(0, Math.min(100, Number(score) || 0));
+  const judul = escapeHtml(options.title || 'Skor kesehatan keuangan');
+  const warna = nilai >= 70 ? '#1f7a4d' : nilai >= 40 ? '#c9a227' : '#c0392b';
+  const cx = 110;
+  const cy = 115;
+  const r = 88;
+  const sudut = Math.PI * (1 - nilai / 100);
+  const xUjung = cx + r * Math.cos(sudut);
+  const yUjung = cy - r * Math.sin(sudut);
+  // Busur maksimum 180° (setengah lingkaran penuh pada skor 100), jadi
+  // large-arc-flag SELALU 0 — flag 1 justru menggambar busur yang salah.
+  const label = nilai >= 70 ? 'Sehat' : nilai >= 40 ? 'Cukup' : 'Perlu perhatian';
+  return [
+    `<svg class="chart-svg gauge-svg" viewBox="0 0 220 135" role="img" aria-label="${judul}">`,
+    `    <title>${judul}</title>`,
+    `    <path d="M ${cx - r} ${cy} A ${r} ${r} 0 0 1 ${cx + r} ${cy}" fill="none" stroke="#f1eadc" stroke-width="16" stroke-linecap="round" />`,
+    nilai > 0
+      ? `    <path d="M ${cx - r} ${cy} A ${r} ${r} 0 0 1 ${xUjung.toFixed(2)} ${yUjung.toFixed(2)}" fill="none" stroke="${warna}" stroke-width="16" stroke-linecap="round" />`
+      : '',
+    `    <text x="110" y="96" text-anchor="middle" fill="#16324a" font-size="34" font-weight="800">${nilai}</text>`,
+    `    <text x="110" y="114" text-anchor="middle" fill="#516577" font-size="13" font-weight="700">dari 100 · ${escapeHtml(label)}</text>`,
     '  </svg>',
   ].join('\n');
 }

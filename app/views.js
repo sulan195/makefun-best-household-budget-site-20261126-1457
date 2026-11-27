@@ -4,9 +4,9 @@
 // figures come from computeMetrics so every page agrees on the same
 // totals; the same renderers are exercised by tests/smoke.mjs.
 
-import { DATA } from './data.js';
+import { DATA, HEALTH_SCORE, RENCANA_DESEMBER, TIPS_HEMAT } from './data.js';
 import { formatRp, formatDate, formatPct, escapeHtml, truncateText } from './format.js';
-import { barChart, comparisonBarChart, progressBar } from './charts.js';
+import { barChart, comparisonBarChart, progressBar, donutChart, healthGauge } from './charts.js';
 import { VALID_CATEGORIES, getMaxAllowedDate } from './store.js';
 
 function hariSejakEpoch(iso) {
@@ -45,11 +45,21 @@ export function computeMetrics(state) {
   const sisaAnggaran = totalAnggaran - belanja;
 
   const hariAcuan = hariSejakEpoch(DATA.month.referenceDate);
+  const [tahunAcuan, bulanAcuan] = DATA.month.referenceDate.split('-').map(Number);
+  const hariDalamBulan = new Date(Date.UTC(tahunAcuan, bulanAcuan, 0)).getUTCDate();
+  const hariTersisa = Math.max(0, hariDalamBulan - Number(DATA.month.referenceDate.split('-')[2]));
   const tagihanSegera = state.bills
     .filter((tagihan) => tagihan.paid === false)
     .map((tagihan) => ({ ...tagihan, daysLeft: hariSejakEpoch(tagihan.dueDate) - hariAcuan }))
     .filter((tagihan) => tagihan.daysLeft >= -7 && tagihan.daysLeft <= 7)
     .sort((a, b) => a.dueDate.localeCompare(b.dueDate));
+
+  // Sisa per hari HANYA dari uang bebas: sisa dikurangi tagihan jatuh tempo
+  // yang belum dibayar (temuan Luna Fase 5). Seed: Cicilan Motor Rp 650.000
+  // + Asuransi Rp 275.000 = Rp 925.000 dicadangkan; bebas Rp 1.015.000.
+  const tagihanDicadangkan = tagihanSegera.reduce((jumlah, tagihan) => jumlah + tagihan.amount, 0);
+  const sisaBebas = Math.max(0, sisa - tagihanDicadangkan);
+  const sisaPerHari = hariTersisa > 0 ? sisaBebas / hariTersisa : sisaBebas;
 
   return {
     totalIncome: pemasukan,
@@ -62,6 +72,10 @@ export function computeMetrics(state) {
     categories: kategori,
     spentByCategory: perKategori,
     dueSoonBills: tagihanSegera,
+    daysLeftInMonth: hariTersisa,
+    remainingPerDay: sisaPerHari,
+    reservedBills: tagihanDicadangkan,
+    freeRemaining: sisaBebas,
   };
 }
 
@@ -96,16 +110,36 @@ function itemTagihanJatuhTempo(tagihan) {
 }
 
 function kotakSaran(kategoriLebih, sisa) {
-  if (kategoriLebih.length > 0) {
-    const kat = kategoriLebih[0];
-    return `<section class="tip-box tip-alert">
-        <div class="tip-heading text-danger">Saran Hemat Bulan Ini: Kendalikan Pos ${escapeHtml(kat.name)}</div>
-        <p style="margin:0">Pos <strong>${escapeHtml(kat.name)}</strong> telah melampaui anggaran dengan selisih <strong>LEBIH ${formatRp(Math.abs(kat.diff))}</strong>. Jadwalkan aktivitas keluarga di taman kota gratis akhir pekan ini dan batasi makan di luar agar sisa kas tetap aman untuk tagihan jatuh tempo.</p>
+  const butir = TIPS_HEMAT.map((tip) => `<li>${escapeHtml(tip)}</li>`).join('');
+  const judul = kategoriLebih.length > 0
+    ? `Saran Hemat Bulan Ini: Kendalikan Pos ${escapeHtml(kategoriLebih[0].name)} — lebih ${formatRp(Math.abs(kategoriLebih[0].diff))}`
+    : 'Saran Hemat Bulan Ini: Pertahankan Disiplin Belanja';
+  return `<section class="tip-box${kategoriLebih.length > 0 ? ' tip-alert' : ''}">
+        <div class="tip-heading${kategoriLebih.length > 0 ? ' text-danger' : ' text-green'}">${judul}</div>
+        <ul class="tip-list">${butir}</ul>
       </section>`;
-  }
-  return `<section class="tip-box">
-        <div class="tip-heading text-green">Saran Hemat Bulan Ini: Pertahankan Disiplin Belanja</div>
-        <p style="margin:0">Seluruh pos anggaran terkendali di bawah batas. Sisihkan sebagian sisa kas ${formatRp(sisa)} ke Tujuan Dana Darurat sebelum akhir bulan.</p>
+}
+
+function panelSkorKesehatan() {
+  const komponen = HEALTH_SCORE.components.map((komponen) => (
+    `<li class="health-row"><span>${escapeHtml(komponen.name)}</span><span><strong>${komponen.points}/${komponen.max}</strong> — ${escapeHtml(komponen.note)}</span></li>`
+  )).join('');
+  return `<section class="panel">
+        <h2 class="panel-title">Skor Kesehatan Keuangan</h2>
+        ${healthGauge(HEALTH_SCORE.total, { title: 'Skor kesehatan keuangan keluarga 78 dari 100' })}
+        <ul class="health-list">${komponen}</ul>
+      </section>`;
+}
+
+function panelDonut(ringkas) {
+  // Seluruh pengeluaran termasuk Tabungan (tercatat sebagai expense),
+  // agar total donut Rp 10.560.000 cocok dengan total pengeluaran
+  // (temuan Luna Fase 5: sebelumnya Rp 8.560.000 tanpa penjelasan).
+  const segmen = ringkas.categories
+    .map((kat) => ({ label: kat.name, value: kat.spent }));
+  return `<section class="panel">
+        <h2 class="panel-title">Pangsa Pengeluaran November</h2>
+        ${donutChart(segmen, { title: 'Pangsa pengeluaran per kategori November 2026' })}
       </section>`;
 }
 
@@ -160,6 +194,16 @@ export function renderDashboard(state) {
       </article>
     </section>
 
+    <section class="per-day-strip" aria-label="Sisa kas per hari">
+      <strong>Sisa bebas ${formatRp(ringkas.freeRemaining)} untuk ${ringkas.daysLeftInMonth} hari tersisa</strong>
+      <span>— ${formatRp(Math.round(ringkas.remainingPerDay))} per hari sampai 30 November 2026 (sesudah mencadangkan tagihan ${formatRp(ringkas.reservedBills)})</span>
+    </section>
+
+    <div class="grid-two">
+      ${panelSkorKesehatan()}
+      ${panelDonut(ringkas)}
+    </div>
+
     <div class="grid-two">
       <section class="panel">
         <h2 class="panel-title">Pengeluaran per Kategori vs Batas Anggaran</h2>
@@ -191,6 +235,10 @@ function kartuAnggaran(kat) {
     ? `<span class="badge badge-over">LEBIH ${formatRp(kat.spent - kat.budget)}</span>`
     : `<span class="${kat.diff < 0 ? 'text-danger' : 'text-green'}">Sisa ${formatRp(kat.diff)}</span>`;
 
+  const saran = kat.over
+    ? `<div class="budget-advice text-danger">Kurangi ${formatRp(kat.spent - kat.budget)} agar kembali ke anggaran.</div>`
+    : '';
+
   return `<article class="budget-card${kat.over ? ' is-over' : ''}">
       <div class="budget-top">
         <h2 class="budget-name">${escapeHtml(kat.name)}</h2>
@@ -200,8 +248,9 @@ function kartuAnggaran(kat) {
         Terpakai <strong>${formatRp(kat.spent)}</strong> dari anggaran <strong>${formatRp(kat.budget)}</strong>
       </div>
       ${progressBar(kat.spent, kat.budget, kat.name)}
+      ${saran}
       <div class="budget-foot">
-        <span>Status Pos</span>
+        <span>Status</span>
         ${lencana}
       </div>
     </article>`;
@@ -314,7 +363,8 @@ export function renderTransactions(state, antar) {
       </div>
     </section>
 
-    <section class="panel">
+    <div class="tx-layout">
+    <section class="panel tx-form-panel">
       <h2 class="panel-title">Tambah Transaksi Baru</h2>
       <form id="tx-form" class="form-grid" novalidate>
         <div class="field">
@@ -347,7 +397,7 @@ export function renderTransactions(state, antar) {
       ${htmlUmpan}
     </section>
 
-    <section class="panel">
+    <section class="panel tx-list-panel">
       <div class="filter-bar">
         <div class="pill-group" role="group" aria-label="Filter jenis transaksi">
           <button type="button" class="pill-btn${antar.txFilterType === 'all' ? ' is-active' : ''}" data-filter-type="all">Semua (${state.transactions.length})</button>
@@ -362,6 +412,7 @@ export function renderTransactions(state, antar) {
       </div>
       ${htmlDaftar}
     </section>
+    </div>
   `;
 }
 
@@ -515,6 +566,44 @@ export function renderReport(state) {
           }).join('')}
         </tbody>
       </table>
+    </section>
+
+    <section class="panel">
+      <h2 class="panel-title">Per Kategori per Bulan (Sep–Nov 2026)</h2>
+      <table class="data-table">
+        <thead>
+          <tr>
+            <th>Kategori</th>
+            <th class="num-col">Sep 2026</th>
+            <th class="num-col">Okt 2026</th>
+            <th class="num-col">Nov 2026</th>
+            <th class="num-col">Selisih Nov–Okt</th>
+          </tr>
+        </thead>
+        <tbody>
+          ${DATA.categories.map((kat) => {
+            const sep = DATA.history[0].byCategory[kat.name] || 0;
+            const okt = DATA.history[1].byCategory[kat.name] || 0;
+            const nov = ringkas.spentByCategory[kat.name] || 0;
+            const selisih = nov - okt;
+            return `<tr>
+              <td data-label="Kategori"><strong>${escapeHtml(kat.name)}</strong></td>
+              <td data-label="Sep 2026" class="num-col">${formatRp(sep)}</td>
+              <td data-label="Okt 2026" class="num-col">${formatRp(okt)}</td>
+              <td data-label="Nov 2026" class="num-col">${formatRp(nov)}</td>
+              <td data-label="Selisih Nov–Okt" class="num-col ${selisih > 0 ? 'text-danger' : 'text-green'}"><strong>${selisih >= 0 ? '+' : ''}${formatRp(selisih)}</strong></td>
+            </tr>`;
+          }).join('')}
+        </tbody>
+      </table>
+    </section>
+
+    <section class="panel">
+      <h2 class="panel-title">Rencana Desember 2026</h2>
+      <ol class="plan-list">
+        ${RENCANA_DESEMBER.map((rencana) => `<li><strong>${escapeHtml(rencana.title)}.</strong> ${escapeHtml(rencana.text)}</li>`).join('')}
+      </ol>
+      <p class="stat-note">Rencana ini diturunkan dari realisasi November: patok Hiburan, lunasi tagihan yang lewat jatuh tempo, dan tambah Dana Darurat sebelum Desember dimulai.</p>
     </section>
   `;
 }

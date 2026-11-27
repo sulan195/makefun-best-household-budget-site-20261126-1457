@@ -795,4 +795,145 @@ h1, h2, h3, p {
   .tx-desc {
     max-width: 190px;
   }
+
+  .tx-layout {
+    display: flex;
+    flex-direction: column;
+  }
+
+  .tx-list-panel {
+    order: -1;
+  }
+}
+
+/* ---- Revisi V2 (siklus 20261127-1828) ---- */
+
+.stat-value {
+  white-space: nowrap;
+  font-size: 1.75rem;
+}
+
+.per-day-strip {
+  background-color: var(--navy);
+  color: #ffffff;
+  border-radius: var(--radius);
+  padding: 0.9rem 1.25rem;
+  margin-bottom: 1.25rem;
+  font-size: 1.05rem;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+  align-items: baseline;
+}
+
+.per-day-strip span {
+  opacity: 0.9;
+}
+
+.donut-wrap {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.donut-svg {
+  max-width: 260px;
+}
+
+.donut-legend {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+}
+
+.donut-legend-item {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  font-size: 0.9rem;
+}
+
+.donut-legend-item span:nth-child(2) {
+  flex: 1;
+}
+
+.donut-swatch {
+  width: 12px;
+  height: 12px;
+  border-radius: 3px;
+  flex-shrink: 0;
+}
+
+.gauge-svg {
+  max-width: 260px;
+  margin: 0 auto;
+}
+
+.health-list {
+  list-style: none;
+  padding: 0;
+  margin: 0.5rem 0 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.55rem;
+}
+
+.health-row {
+  display: flex;
+  flex-direction: column;
+  gap: 0.1rem;
+  font-size: 0.9rem;
+  border-top: 1px solid var(--border);
+  padding-top: 0.55rem;
+}
+
+.health-row > span:first-child {
+  font-weight: 700;
+  color: var(--navy);
+}
+
+.tip-list {
+  margin: 0.2rem 0 0;
+  padding-left: 1.2rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+}
+
+.plan-card {
+  background-color: var(--surface);
+  border: 1px solid var(--border);
+  border-top: 4px solid var(--amber);
+  border-radius: var(--radius);
+  padding: 1.15rem 1.25rem;
+  box-shadow: var(--shadow);
+}
+
+.plan-list {
+  margin: 0;
+  padding-left: 1.25rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+}
+
+.budget-advice {
+  font-size: 0.9rem;
+  font-weight: 700;
+  margin: 0.55rem 0 0;
+}
+
+.tx-layout {
+  display: flex;
+  flex-direction: column;
+}
+
+input[type="range"] {
+  width: 100%;
+  accent-color: var(--green);
 }

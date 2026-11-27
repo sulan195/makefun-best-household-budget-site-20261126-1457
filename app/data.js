@@ -123,6 +123,66 @@ function bangunRiwayat([id, month, fullLabel, income, spent, perKategori]) {
   return { id, month, fullLabel, income, spent, byCategory: Object.fromEntries(perKategori) };
 }
 
+// Skor Kesehatan Keuangan — empat komponen, total 78 dari 100.
+// Dihitung dari data seed November 2026; komponennya dirinci agar
+// dashboard bisa menampilkan alasan skor, bukan sekadar angka.
+export const HEALTH_SCORE = {
+  total: 78,
+  components: [
+    {
+      name: 'Tingkat tabungan 16%',
+      points: 20,
+      max: 25,
+      note: 'Setoran Rp 2.000.000 dari pemasukan Rp 12.500.000',
+    },
+    {
+      name: 'Disiplin anggaran',
+      points: 20,
+      max: 25,
+      note: '1 dari 8 kategori melampaui batas; 96% anggaran terpakai',
+    },
+    {
+      name: 'Tagihan tepat waktu',
+      points: 18,
+      max: 25,
+      note: '6 dari 8 tagihan lunas; Cicilan Motor Rp 650.000 lewat jatuh tempo 25 Nov',
+    },
+    {
+      name: 'Dana darurat 62,5%',
+      points: 20,
+      max: 25,
+      note: 'Terkumpul Rp 6.250.000 dari target Rp 10.000.000',
+    },
+  ],
+};
+
+// Rencana Desember 2026 — tiga langkah konkret berangka, diturunkan
+// dari realisasi November (bukan nasihat generik).
+export const RENCANA_DESEMBER = [
+  {
+    title: 'Patok Hiburan Rp 500.000',
+    text: 'November terpakai Rp 650.000 (130% anggaran). Patok Desember pada batas anggaran Rp 500.000: ganti satu kali makan di luar dengan masak bersama di rumah.',
+  },
+  {
+    title: 'Lunasi tagihan yang lewat jatuh tempo',
+    text: 'Cicilan Motor Rp 650.000 jatuh tempo 25 Nov sudah lewat — lunasi hari ini. Asuransi Rp 275.000 jatuh tempo 28 Nov dibayar dari sisa Rp 1.940.000 sebelum akhir bulan.',
+  },
+  {
+    title: 'Tambah Dana Darurat Rp 500.000',
+    text: 'Sisihkan Rp 500.000 dari sisa November ke Dana Darurat agar terkumpul Rp 6.750.000 (67,5% dari target Rp 10.000.000) sebelum Desember dimulai.',
+  },
+];
+
+// Tips hemat bulan ini — masing-masing terikat pada satu angka nyata.
+export const TIPS_HEMAT = [
+  'Hiburan sudah lebih Rp 150.000 dari anggaran: tunda hiburan berbayar selama 3 hari tersisa November.',
+  'Transport masih sisa Rp 150.000 dari anggaran: gabungkan perjalanan dan pakai KRL untuk rute yang sama.',
+  'Belanja Harian masih sisa Rp 150.000: belanja kebutuhan dapur saja, dengan batas Rp 253.750 per hari sesudah mencadangkan tagihan.',
+  'Sisa kas Rp 1.940.000: dahulukan Cicilan Motor Rp 650.000 dan Asuransi Rp 275.000 sebelum akhir bulan.',
+];
+
+export const PLANNER_DEFAULTS = { income: 12500000, needsPct: 50, wantsPct: 30, savingsPct: 20 };
+
 export const DATA = {
   family: KELUARGA,
   month: BULAN,

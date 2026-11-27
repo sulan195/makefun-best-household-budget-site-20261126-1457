@@ -21,6 +21,7 @@ import {
   renderReport,
   renderGoals,
 } from './views.js';
+import { renderPlanner, plannerDefaults } from './planner.js';
 
 // [hash, renderer] — the order matches the nav in app/index.html.
 const DAFTAR_RUTE = [
@@ -30,6 +31,7 @@ const DAFTAR_RUTE = [
   ['#/tagihan', renderBills],
   ['#/laporan', renderReport],
   ['#/tujuan', renderGoals],
+  ['#/perencana', renderPlanner],
 ];
 const PETA_RUTE = new Map(DAFTAR_RUTE);
 
@@ -43,6 +45,7 @@ const ui = {
   billFeedback: '',
   goalDraft: null,
   goalFeedback: null,
+  planner: plannerDefaults(),
 };
 
 let sedangMenyimpan = false;
@@ -125,6 +128,7 @@ function tanganiKirim(event) {
     gambarUlang();
   } finally {
     sedangMenyimpan = false;
+    if (tombol !== null) tombol.disabled = false;
   }
 }
 
@@ -153,6 +157,17 @@ function tanganiKlik(event) {
 
 function tanganiUbah(event) {
   const elemen = event.target;
+  if (elemen instanceof HTMLInputElement && elemen.hasAttribute('data-planner-field')) {
+    const bidang = elemen.getAttribute('data-planner-field') || '';
+    const angka = Number(elemen.value);
+    if (Number.isFinite(angka) === false) return;
+    if (bidang === 'income') ui.planner.income = Math.max(0, Math.min(1000000000, Math.round(angka)));
+    if (bidang === 'needsPct') ui.planner.needsPct = Math.max(0, Math.min(100, angka));
+    if (bidang === 'wantsPct') ui.planner.wantsPct = Math.max(0, Math.min(100, angka));
+    if (bidang === 'savingsPct') ui.planner.savingsPct = Math.max(0, Math.min(100, angka));
+    gambarUlang();
+    return;
+  }
   if (elemen instanceof HTMLSelectElement === false) return;
   if (elemen.hasAttribute('data-filter-category')) {
     ui.txFilterCategory = elemen.value;

@@ -20,6 +20,9 @@ const { DATA } = await import('../app/data.js');
 const store = await import('../app/store.js');
 const views = await import('../app/views.js');
 const { formatRp, formatDate, escapeHtml } = await import('../app/format.js');
+const planner = await import('../app/planner.js');
+const charts = await import('../app/charts.js');
+const { HEALTH_SCORE, RENCANA_DESEMBER, TIPS_HEMAT } = await import('../app/data.js');
 
 let passed = 0;
 function check(name, fn) {
@@ -162,6 +165,129 @@ check('render: income note stays consistent after extra income (Luna Fase 5)', (
   const html = views.renderDashboard(extra);
   assert.ok(html.includes('Rp 13.000.000'));
   assert.ok(html.includes('tambahan Rp 500.000'));
+});
+
+// ---- Revisi V2 (siklus 20261127-1828) ----
+
+check('v2 metrics: 4 hari tersisa, tagihan dicadangkan, sisa bebas per hari', () => {
+  // Pakai state segar: `state` di atas sudah basi sesudah uji tambah/hapus
+  // (deleteTransaction mengganti objek keadaan lewat loadState di tengah).
+  // Uji tagihan-lunas sebelumnya sudah menandai bill-5 lunas di mirror
+  // localStorage, jadi cadangan dihitung dari state segar apa adanya.
+  const segar = store.loadState();
+  assert.equal(segar.transactions.length, 24);
+  const m = views.computeMetrics(segar);
+  assert.equal(m.daysLeftInMonth, 4);
+  const cadanganHarapan = segar.bills
+    .filter((b) => b.paid === false)
+    .reduce((a, b) => a + b.amount, 0);
+  assert.equal(m.reservedBills, cadanganHarapan);
+  assert.equal(m.freeRemaining, m.remaining - cadanganHarapan);
+  assert.equal(Math.round(m.remainingPerDay), Math.round(m.freeRemaining / 4));
+  // Kebenaran seed (tak termutasi uji): Cicilan Motor 650.000 + Asuransi 275.000.
+  const cadanganSeed = DATA.bills
+    .filter((b) => b.paid === false)
+    .reduce((a, b) => a + b.amount, 0);
+  assert.equal(cadanganSeed, 925000);
+  assert.equal(Math.round((1940000 - 925000) / 4), 253750);
+});
+
+check('v2 health score: komponen berjumlah 78', () => {
+  assert.equal(HEALTH_SCORE.total, 78);
+  assert.equal(HEALTH_SCORE.components.reduce((a, k) => a + k.points, 0), 78);
+  assert.equal(TIPS_HEMAT.length, 4);
+  assert.equal(RENCANA_DESEMBER.length, 3);
+  assert.ok(RENCANA_DESEMBER[1].text.includes('Rp 650.000'));
+  assert.ok(RENCANA_DESEMBER[1].text.includes('25 Nov'));
+});
+
+check('v2 planner: 50/30/20 dari Rp 12.500.000 + aktual November', () => {
+  const plan = planner.computePlan(12500000, 50, 30, 20);
+  assert.equal(plan.needsAmount, 6250000);
+  assert.equal(plan.wantsAmount, 3750000);
+  assert.equal(plan.savingsAmount, 2500000);
+  assert.equal(plan.actual.needs, 7910000);
+  assert.equal(plan.actual.wants, 650000);
+  assert.equal(plan.actual.savings, 2000000);
+  assert.equal(plan.deltas.needs, 1660000);
+  assert.equal(plan.deltas.savings, -500000);
+  const split = planner.actualSplit(store.loadState());
+  assert.deepEqual(split, { needs: 7910000, wants: 650000, savings: 2000000 });
+});
+
+check('v2 planner: persen dinormalisasi bila bukan 100%, input buruk ditolak', () => {
+  const plan = planner.computePlan(10000000, 60, 30, 30);
+  assert.ok(Math.abs(plan.needsPct + plan.wantsPct + plan.savingsPct - 100) < 0.001);
+  assert.equal(plan.needsAmount, 5000000);
+  const buruk = planner.computePlan(-5, 'x', NaN, 200);
+  assert.equal(buruk.income, 12500000);
+  assert.equal(Math.round(buruk.needsPct + buruk.wantsPct + buruk.savingsPct), 100);
+});
+
+check('v2 planner: total 0% kembali ke default; delta mengikuti slider (Luna Fase 5)', () => {
+  const nol = planner.computePlan(12500000, 0, 0, 0);
+  assert.equal(Math.round(nol.needsPct), 50);
+  assert.equal(Math.round(nol.wantsPct), 30);
+  assert.equal(Math.round(nol.savingsPct), 20);
+  const geser = planner.computePlan(12500000, 60, 25, 15);
+  assert.equal(geser.deltas.needs, 7910000 - 7500000);
+  assert.equal(geser.deltas.savings, 2000000 - 1875000);
+});
+
+check('v2 charts: donut total 100%, gauge clamp 0-100', () => {
+  const donut = charts.donutChart([
+    { label: 'A', value: 6000000 },
+    { label: 'B', value: 4000000 },
+    { label: 'Nol', value: 0 },
+  ]);
+  assert.ok(donut.includes('Rp 10.000.000'));
+  assert.equal(donut.includes('Nol'), false);
+  assert.equal(charts.donutChart([]).includes('Belum ada data.'), true);
+  assert.ok(charts.healthGauge(78).includes('>78<'));
+  assert.ok(charts.healthGauge(250).includes('>100<'));
+  assert.ok(charts.healthGauge(-10).includes('>0<'));
+});
+
+check('v2 render: dashboard memuat skor, donut, strip per-hari; anggaran memuat saran potong', () => {
+  // State seed murni (bukan store — uji tagihan sebelumnya sudah menandai
+  // bill-5 lunas di mirror localStorage).
+  const seed = {
+    transactions: DATA.transactions.map((t) => ({ ...t })),
+    bills: DATA.bills.map((b) => ({ ...b })),
+    goals: DATA.goals.map((g) => ({ ...g })),
+  };
+  const html = views.renderDashboard(seed);
+  assert.ok(html.includes('Skor Kesehatan Keuangan'));
+  assert.ok(html.includes('Pangsa Pengeluaran'));
+  assert.ok(html.includes('Rp 253.750'));
+  assert.ok(html.includes('Rp 925.000'));
+  assert.ok(html.includes('4 hari tersisa'));
+  assert.ok(html.includes('Rp 10.560.000'));
+  assert.ok(html.includes('Cicilan Motor'));
+  assert.ok(html.includes('Rp 12.500.000'));
+  const anggaran = views.renderBudget(seed);
+  assert.ok(anggaran.includes('Kurangi Rp 150.000'));
+  assert.ok(anggaran.includes('>Status<'));
+  assert.equal(anggaran.includes('Status Pos'), false);
+});
+
+check('v2 render: laporan memuat tabel kategori + rencana Desember; perencana me-render', () => {
+  const html = views.renderReport(store.loadState());
+  assert.ok(html.includes('Per Kategori per Bulan'));
+  assert.ok(html.includes('Rencana Desember 2026'));
+  assert.ok(html.includes('Patok Hiburan Rp 500.000'));
+  const plan = planner.renderPlanner(store.loadState(), { planner: planner.plannerDefaults() });
+  assert.ok(plan.length > 1000);
+  assert.equal(plan.includes('<script'), false);
+  assert.ok(plan.includes('Rp 6.250.000'));
+  assert.ok(plan.includes('Rp 1.660.000'));
+});
+
+check('v2 render: transaksi mobile — daftar mendahului form (tx-list-panel)', () => {
+  const html = views.renderTransactions(store.loadState(), ui);
+  assert.ok(html.indexOf('tx-list-panel') < html.indexOf('tx-form-panel') === false);
+  assert.ok(html.indexOf('tx-form-panel') < html.indexOf('tx-list-panel'));
+  assert.ok(html.includes('tx-layout'));
 });
 
 console.log(`\n${passed} checks passed`);
